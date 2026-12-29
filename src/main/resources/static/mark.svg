@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+ <defs>
+  <radialGradient id="sky"><stop stop-color="#166dff" stop-opacity=".72"/><stop offset="1" stop-color="#5139ff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="shell" x1=".25" x2=".68" y2="1">
+   <stop stop-color="#f3fdff"/><stop offset=".16" stop-color="#8ed2ff"/><stop offset=".42" stop-color="#436aff"/><stop offset=".63" stop-color="#1920b4"/><stop offset=".81" stop-color="#86c1ff"/><stop offset=".96" stop-color="#6050ff"/><stop offset="1" stop-color="#9cb3ff"/>
+  </linearGradient>
+  <linearGradient id="inner" x1="0" y1=".7" x2=".8" y2=".12">
+   <stop stop-color="#060735"/><stop offset=".26" stop-color="#392fea"/><stop offset=".49" stop-color="#569bff"/><stop offset=".76" stop-color="#dfedff"/><stop offset="1" stop-color="#9897ff"/>
+  </linearGradient>
+  <linearGradient id="glint" x1=".15" y1=".9" x2=".7" y2=".1">
+   <stop stop-color="#c9eaff"/><stop offset=".31" stop-color="#7694ff"/><stop offset=".6" stop-color="#4f64ff"/><stop offset="1" stop-color="#fffbff"/>
+  </linearGradient>
+  <radialGradient id="core" cx=".5" cy=".5" r=".45"><stop stop-color="#fff"/><stop offset=".28" stop-color="#b7ebff"/><stop offset=".6" stop-color="#7793ff"/><stop offset="1" stop-color="#e8edff"/></radialGradient>
+  <path id="star" d="M0 -55 Q4 -5 45 0 Q4 4 0 55 Q-5 4 -45 0 Q-4 -5 0 -55Z"/>
+ </defs>
+ <circle fill="url(#sky)" cx="200" cy="200" r="199"/>
+ <g stroke="#95baff" transform="rotate(-29 200 200)">
+  <ellipse cx="200" cy="200" rx="192" ry="77" opacity=".42"/>
+  <ellipse cx="200" cy="200" rx="173" ry="150" opacity=".29" stroke-dasharray="1 6"/>
+  <circle cx="28" cy="166" r="3" fill="#fff"/>
+  <circle cx="371" cy="236" r="2.5" fill="#fff"/>
+ </g>
+ <path d="M199 64C109 79 49 138 68 235C94 359 269 381 334 252C338 244 334 240 325 243C189 303 104 143 201 71Q209 63 199 64" fill="url(#shell)" stroke="url(#glint)" stroke-width="2"/>
+ <path d="M198 69C106 103 87 202 150 263C215 325 307 282 331 246C192 309 101 146 198 69Z" fill="url(#inner)" stroke="#a0d6ff" stroke-width="1.5"/>
+ <path d="M198 67C101 110 99 226 192 275Q94 242 113 151Q126 92 198 67Z" fill="url(#glint)"/>
+ <path d="M94 133C30 245 149 383 279 311C163 354 45 244 94 133Z" fill="url(#glint)"/>
+ <path d="M100 256Q161 339 253 305Q154 330 100 256" fill="#bdedff"/>
+ <path d="M68 184C32 281 124 342 295 232C335 207 363 172 368 153" stroke="#c8dfff" stroke-opacity=".82" stroke-width="1.3"/>
+ <g fill="url(#core)" stroke="#effdff" stroke-width=".7">
+  <use href="#star" transform="translate(248 157) scale(1.3)"/>
+  <use href="#star" transform="translate(308 91) scale(.42)"/>
+  <use href="#star" transform="translate(84 292) scale(.28)"/>
+  <use href="#star" transform="translate(329 190) scale(.23)"/>
+ </g>
+ <path d="M248 86V226M189 157H307" stroke="white" stroke-width="1.5"/>
+</svg>

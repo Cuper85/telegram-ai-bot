@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Вход · Luna AI</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="signin">
+<form method="post" action="/login" class="panel stack">
+  <div class="logo"><img src="mark.svg" alt="">Luna <em>AI</em></div>
+  <h1>Вход в студию</h1>
+  <input type="hidden" name="_csrf">
+  <label>Логин<input name="username" autocomplete="username" required value="admin"></label>
+  <label>Пароль<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+  <div class="error" role="alert"></div>
+  <button class="primary" disabled>Войти</button>
+</form>
+<script src="login.js"></script>
+</body>
+</html>

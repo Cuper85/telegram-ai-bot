@@ -1,0 +1,18 @@
+spring:
+  main:
+    web-application-type: servlet
+server:
+  address: 127.0.0.1
+  port: ${LUNA_ADMIN_PORT:8090}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: strict
+        secure: ${LUNA_ADMIN_HTTPS:false}
+  error:
+    include-message: never
+    include-stacktrace: never
+luna:
+  password: ${LUNA_ADMIN_PASSWORD}

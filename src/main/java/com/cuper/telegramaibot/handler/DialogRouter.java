@@ -1,5 +1,6 @@
 package com.cuper.telegramaibot.handler;
 
+import com.cuper.telegramaibot.service.StudioCatalog;
 import com.cuper.telegramaibot.booking.SalonCatalog;
 import com.cuper.telegramaibot.keyboard.MainKeyboard;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboardMarkup;
@@ -20,6 +21,7 @@ import java.util.Set;
 
 @Service
 public class DialogRouter {
+    private final StudioCatalog catalog;
     public record Reply(BotUser user, String text, ReplyKeyboardMarkup keyboard) {}
     private static final Set<String> INTENTS = Set.of("записаться", "хочу записаться", "запишите меня",
             "давайте запишемся", "оформить запись", "хочу оформить запись", "можно записаться", "/book");
@@ -48,7 +50,8 @@ public class DialogRouter {
                         BookingRequestService requests, ChatMessageService history, CommandHandler commands,
                         ProcessedUpdateRepository seen, EntityManager entities, Clock clock,
                         MainKeyboard keyboard, VisitManager visits,
-                        @Value("${telegram.admin-chat-id}") long admin) {
+                        @Value("${telegram.admin-chat-id}") long admin, StudioCatalog catalog) {
+        this.catalog = catalog;
         if (admin <= 0) throw new IllegalArgumentException("Use a private administrator chat");
         this.users = users;
         this.drafts = drafts;
@@ -92,7 +95,7 @@ public class DialogRouter {
         } else if (bookingIntent(action)) {
             reply = booking.start(user);
         } else if (action.equals("услуги и цены") || action.equals("/services")) {
-            reply = SalonCatalog.menu();
+            reply = catalog.menu();
         } else if (action.equals("/pending") && from.getId() == admin) {
             reply = requests.pending();
         } else if (from.getId() == admin && (action.equals("/today") || action.equals("/tomorrow")

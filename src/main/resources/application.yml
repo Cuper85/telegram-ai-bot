@@ -24,3 +24,8 @@ booking:
 gemini:
   key: ${GEMINI_API_KEY:${GOOGLE_API_KEY:}}
   model: ${GEMINI_MODEL:gemini-3.1-flash-lite}
+
+---
+spring:
+  main:
+    web-application-type: none

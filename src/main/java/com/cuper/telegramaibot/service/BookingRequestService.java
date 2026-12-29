@@ -24,6 +24,7 @@ import static com.cuper.telegramaibot.entity.BookingRequest.BookingStatus.*;
 
 @Service
 public class BookingRequestService {
+    private final StudioCatalog catalog;
     public record NotificationDue(Long id) {}
     public record Submission(Long id, String error) {}
     public static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd.MM.uuuu в HH:mm");
@@ -34,7 +35,8 @@ public class BookingRequestService {
     private final AppointmentSchedule schedule;
 
     public BookingRequestService(BookingRequestRepository requests, ApplicationEventPublisher events,
-                                 Clock clock, AppointmentSchedule schedule) {
+                                 Clock clock, AppointmentSchedule schedule, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.requests = requests;
         this.events = events;
         this.clock = clock;
@@ -56,8 +58,13 @@ public class BookingRequestService {
 
     @Transactional
     public Submission createRequest(BookingDraft draft) {
+        return submit(draft, true);
+    }
+
+    private Submission submit(BookingDraft draft, boolean notifyAdmin) {
+        BookingRequest old = null;
         if (draft.getOriginalId() != null) {
-            var old = requests.findLockedById(draft.getOriginalId()).orElse(null);
+            old = requests.findLockedById(draft.getOriginalId()).orElse(null);
             if (!belongsTo(old, draft.getUser()) || old.getStatus() != CONFIRMED || !upcoming(old)) {
                 return new Submission(null, "Перенос недоступен. Проверьте «Мои заявки».");
             }
@@ -71,12 +78,65 @@ public class BookingRequestService {
         }
         var request = new BookingRequest(draft.getUser(), draft.getClientName(), draft.getPhone(),
                 draft.getService(), draft.getDesiredDate(), draft.getDesiredTime());
+        var item = catalog.bookable().stream().filter(o -> o.getName().equals(draft.getService())).findFirst();
+        if (item.isEmpty()) return new Submission(null, "Услуга больше недоступна. Начните запись заново.");
+        if (old == null) request.quote(item.get());
+        else request.preserveQuote(old);
         request.setSpecialist(draft.getSpecialist());
         request.setOriginalId(draft.getOriginalId());
         request.setStatus(WAITING_CONFIRMATION);
         requests.save(request);
-        enqueue(request);
+        if (notifyAdmin) enqueue(request);
         return new Submission(request.getId(), null);
+    }
+
+    @Transactional
+    public void manage(Long id, String action, String expectedStatus) {
+        lockOriginal(id);
+        var row = requests.findLockedById(id).orElseThrow(() -> new IllegalArgumentException("Запись не найдена."));
+        if (!row.getStatus().name().equals(expectedStatus)) {
+            throw new IllegalArgumentException("Статус изменился. Обновите расписание.");
+        }
+        if (action.equals("confirm") || action.equals("reject")) {
+            if (row.getStatus() != WAITING_CONFIRMATION) throw new IllegalArgumentException("Заявка уже обработана.");
+            var target = action.equals("confirm") ? CONFIRMED : CANCELLED;
+            var result = decide(id, target);
+            if (row.getStatus() != target) throw new IllegalArgumentException(result);
+        } else if (action.equals("cancel") && row.getStatus() == CONFIRMED && upcoming(row)) {
+            requireNoPendingMove(id);
+            row.cancelByStudio();
+            enqueue(row);
+        } else throw new IllegalArgumentException("Действие недоступно для этой записи.");
+    }
+
+    private void requireNoPendingMove(Long id) {
+        if (requests.findByOriginalIdAndStatus(id, WAITING_CONFIRMATION).isPresent()) {
+            throw new IllegalArgumentException("Сначала примите решение по запросу клиента на перенос.");
+        }
+    }
+
+    @Transactional
+    public Long scheduleFromPanel(BookingDraft draft, Long revision) {
+        if (draft.getOriginalId() != null) {
+            var prior = requests.findLockedById(draft.getOriginalId())
+                    .orElseThrow(() -> new IllegalArgumentException("Визит не найден."));
+            if (prior.getStatus() != CONFIRMED || !upcoming(prior)) {
+                throw new IllegalArgumentException("Перенести можно только предстоящий подтверждённый визит.");
+            }
+            requireNoPendingMove(prior.getId());
+            draft.setClientName(prior.getClientName());
+            draft.setPhone(prior.getPhone());
+            draft.setUser(prior.getUser());
+            draft.setService(prior.getService());
+        }
+        // Lock any original visit before the catalogue, just like a Telegram decision.
+        if (revision == null || catalog.lockRevision() != revision)
+            throw new IllegalArgumentException("Обновите каталог перед записью.");
+        var result = submit(draft, false);
+        if (result.error() != null) throw new IllegalArgumentException(result.error());
+        // The delivery worker observes only the final committed status.
+        manage(result.id(), "confirm", WAITING_CONFIRMATION.name());
+        return result.id();
     }
 
     @Transactional
@@ -172,7 +232,7 @@ public class BookingRequestService {
         String state = switch (row.getStatus()) {
             case CONFIRMED -> "подтверждена";
             case CANCELLED -> row.getReplacedBy() != null ? "перенесена → №" + row.getReplacedBy()
-                    : row.isWithdrawn() ? "отменена вами" : "отклонена";
+                    : row.isWithdrawn() ? "отменена вами" : row.isCancelledByStudio() ? "отменена студией" : "отклонена";
             default -> "ожидает решения";
         };
         return "№" + row.getId() + " · " + row.getService() + " · " + row.specialistLabel()
