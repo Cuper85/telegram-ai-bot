@@ -18,9 +18,28 @@ public final class SalonCatalog {
         return new BookingProvider.ServiceInfo(id, name, minutes, BigDecimal.valueOf(price));
     }
 
+    public static final List<String> STAFF = List.of("Анна", "Мария", "Екатерина");
+    public static final String ANYONE = "Любой мастер";
+
+    public static List<String> qualified(String service) {
+        return switch (service) {
+            case "Маникюр без покрытия" -> List.of("Анна", "Мария");
+            case "Маникюр с гель-лаком" -> List.of("Анна", "Екатерина");
+            case "Снятие покрытия" -> STAFF;
+            case "Укрепление ногтей" -> List.of("Екатерина");
+            case "Дизайн" -> List.of("Мария");
+            default -> List.of();
+        };
+    }
+
+    public static int duration(String service) {
+        return SERVICES.stream().filter(s -> s.name().equals(service))
+                .mapToInt(BookingProvider.ServiceInfo::durationMinutes).findFirst().orElse(120);
+    }
+
     public static String menu() {
         return SERVICES.stream().map(s -> s.id() + ". " + s.name() + " — "
-                + (s.id() == 5 ? "от " : "") + s.price() + " ₽").collect(Collectors.joining("\n"));
+                + (s.id() == 5 ? "от " : "") + s.price() + " ₽ · " + s.durationMinutes() + " мин").collect(Collectors.joining("\n"));
     }
 
     public static String parse(String text) {

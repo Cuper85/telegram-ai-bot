@@ -1,13 +1,16 @@
 package com.cuper.telegramaibot.entity;
 
 import jakarta.persistence.*;
+import com.cuper.telegramaibot.booking.SalonCatalog;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "booking_requests", indexes = @Index(columnList = "notify_at"))
+@Table(name = "booking_requests", indexes = {
+        @Index(columnList = "notify_at"), @Index(columnList = "desired_date,status"),
+        @Index(columnList = "original_id"), @Index(columnList = "remind_at")})
 public class BookingRequest {
 
     public enum BookingStatus {NEW, WAITING_CONFIRMATION, CONFIRMED, CANCELLED}
@@ -29,7 +32,7 @@ public class BookingRequest {
     @Column(nullable = false, length = 150)
     private String service;
 
-    @Column(nullable = false)
+    @Column(name = "desired_date", nullable = false)
     private LocalDate desiredDate;
 
     @Column(nullable = false)
@@ -41,6 +44,42 @@ public class BookingRequest {
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    // Nullable for rows created before the local calendar was introduced.
+    private String specialist;
+    private Integer durationMinutes;
+    @Column(name = "original_id")
+    private Long originalId;
+    private Long replacedBy;
+    private Boolean withdrawn;
+    @Column(name = "remind_at")
+    private Instant remindAt;
+
+    public String getSpecialist() { return specialist; }
+    public String specialistLabel() { return specialist == null ? SalonCatalog.ANYONE : specialist; }
+    public void setSpecialist(String name) { specialist = name; }
+    public int duration() { return durationMinutes == null ? SalonCatalog.duration(service) : durationMinutes; }
+    public Long getOriginalId() { return originalId; }
+    public void setOriginalId(Long id) { originalId = id; }
+    public Long getReplacedBy() { return replacedBy; }
+    public boolean isWithdrawn() { return Boolean.TRUE.equals(withdrawn); }
+    public Instant getRemindAt() { return remindAt; }
+    public void setRemindAt(Instant time) { remindAt = time; }
+    public LocalDateTime start() { return desiredDate.atTime(desiredTime); }
+
+    public void replaceWith(Long replacement) {
+        replacedBy = replacement;
+        status = BookingStatus.CANCELLED;
+        notifyAt = null;
+        remindAt = null;
+    }
+
+    public void withdraw(Instant now) {
+        withdrawn = true;
+        status = BookingStatus.CANCELLED;
+        remindAt = null;
+        queueNotification(now);
+    }
 
     // A null deadline means no notification is pending (including pre-upgrade rows).
     @Column(name = "notify_at")
@@ -78,6 +117,7 @@ public class BookingRequest {
         this.clientName = clientName;
         this.phone = phone;
         this.service = service;
+        this.durationMinutes = SalonCatalog.duration(service);
         this.desiredDate = desiredDate;
         this.desiredTime = desiredTime;
     }

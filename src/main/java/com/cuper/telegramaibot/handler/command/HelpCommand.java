@@ -26,7 +26,7 @@ public class HelpCommand implements BotCommand {
             /services — услуги и цены
             /back — предыдущий шаг
             /cancel — удалить черновик
-            /requests — последние заявки
+            /requests — заявки, перенос и отмена визита
             /newDialog — удалить историю и черновик
             /help — помощь
             """;

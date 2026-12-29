@@ -1,6 +1,8 @@
 package com.cuper.telegramaibot.handler;
 
 import com.cuper.telegramaibot.booking.SalonCatalog;
+import com.cuper.telegramaibot.keyboard.MainKeyboard;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboardMarkup;
 import com.cuper.telegramaibot.entity.*;
 import com.cuper.telegramaibot.repository.ProcessedUpdateRepository;
 import com.cuper.telegramaibot.service.*;
@@ -18,7 +20,7 @@ import java.util.Set;
 
 @Service
 public class DialogRouter {
-    public record Reply(BotUser user, String text, BookingDraft.BookingStep step) {}
+    public record Reply(BotUser user, String text, ReplyKeyboardMarkup keyboard) {}
     private static final Set<String> INTENTS = Set.of("записаться", "хочу записаться", "запишите меня",
             "давайте запишемся", "оформить запись", "хочу оформить запись", "можно записаться", "/book");
 
@@ -39,10 +41,13 @@ public class DialogRouter {
     private final EntityManager entities;
     private final Clock clock;
     private final long admin;
+    private final MainKeyboard keyboard;
+    private final VisitManager visits;
 
     public DialogRouter(UserService users, BookingDraftService drafts, BookingConversationHandler booking,
                         BookingRequestService requests, ChatMessageService history, CommandHandler commands,
                         ProcessedUpdateRepository seen, EntityManager entities, Clock clock,
+                        MainKeyboard keyboard, VisitManager visits,
                         @Value("${telegram.admin-chat-id}") long admin) {
         if (admin <= 0) throw new IllegalArgumentException("Use a private administrator chat");
         this.users = users;
@@ -55,6 +60,8 @@ public class DialogRouter {
         this.entities = entities;
         this.clock = clock;
         this.admin = admin;
+        this.keyboard = keyboard;
+        this.visits = visits;
     }
 
     @Scheduled(fixedDelay = 3600000)
@@ -76,6 +83,8 @@ public class DialogRouter {
         String text = message.getText().strip();
         String action = text.toLowerCase(Locale.ROOT).replaceFirst("[.!?]+$", "").strip();
         BookingDraft draft = drafts.findByUser(user);
+        Reply management = visits.handle(user, action, draft);
+        if (management != null) return management;
         String reply;
         if (action.equals("/cancel") || action.equals("отменить")) {
             if (draft != null) drafts.deleteByUser(user);
@@ -84,21 +93,26 @@ public class DialogRouter {
             reply = booking.start(user);
         } else if (action.equals("услуги и цены") || action.equals("/services")) {
             reply = SalonCatalog.menu();
-        } else if (action.equals("мои заявки") || action.equals("/requests")) {
-            reply = requests.recent(user);
         } else if (action.equals("/pending") && from.getId() == admin) {
             reply = requests.pending();
+        } else if (from.getId() == admin && (action.equals("/today") || action.equals("/tomorrow")
+                || action.equals("/schedule") || action.startsWith("/schedule "))) {
+            reply = requests.agenda(action);
         } else if (commands.isCommand(message.getText())) {
             reply = commands.handle(update);
+            if (from.getId() == admin && (action.equals("/help") || action.equals("/start"))) {
+                reply += "\n\nАдминистратор\n/pending — заявки\n/today — сегодня\n/tomorrow — завтра"
+                        + "\n/schedule ДД.ММ.ГГГГ — расписание на дату";
+            }
         } else if (text.startsWith("/")) {
             reply = "Неизвестная команда. Список команд — /help.";
         } else if (draft != null) {
             reply = booking.handle(draft, text);
         } else {
             history.save(user, ChatMessage.MessageRole.USER, text);
-            return new Reply(user, null, null);
+            return new Reply(user, null, keyboard.create(null));
         }
         var next = drafts.findByUser(user);
-        return new Reply(user, reply, next == null ? null : next.getCurrentStep());
+        return new Reply(user, reply, keyboard.create(next));
     }
 }

@@ -32,7 +32,7 @@ public class MessageHandler {
         if (reply == null) return;
         boolean consult = reply.text() == null;
         String text = consult ? consult(reply.user()) : reply.text();
-        if (sender.send(message.getChatId(), text, reply.step()) && consult && !FALLBACK.equals(text)) {
+        if (sender.send(message.getChatId(), text, reply.keyboard()) && consult && !FALLBACK.equals(text)) {
             history.save(reply.user(), ChatMessage.MessageRole.ASSISTANT, text);
         }
     }

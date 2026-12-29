@@ -24,6 +24,11 @@ public class BookingNotificationService {
 
     public boolean notifyAdmin(BookingRequest request) {
 
+        if (request.isWithdrawn()) {
+            return telegramMessageSender.send(adminChatId, "Клиент отменил заявку №" + request.getId()
+                    + " · " + request.start().format(BookingRequestService.DATE_TIME)
+                    + " · " + request.specialistLabel() + " · " + request.getService());
+        }
         String messageText = """
                 💅 НОВАЯ ЗАЯВКА НА ЗАПИСЬ
 
@@ -31,6 +36,7 @@ public class BookingNotificationService {
                 📞 Телефон: %s
 
                 💅 Услуга: %s
+                Мастер: %s · %d мин
 
                 📅 Дата: %s
                 🕒 Время: %s
@@ -41,11 +47,16 @@ public class BookingNotificationService {
                 request.getClientName(),
                 request.getPhone(),
                 request.getService(),
-                request.getDesiredDate(),
+                request.specialistLabel(), request.duration(),
+                request.getDesiredDate().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.uuuu")),
                 request.getDesiredTime(),
                 request.getId()
         );
 
+        if (request.getOriginalId() != null) {
+            messageText = "Перенос визита №" + request.getOriginalId()
+                    + ". При подтверждении прежний визит заменится новым.\n" + messageText;
+        }
         InlineKeyboardRow row = new InlineKeyboardRow();
 
         row.add(
@@ -79,11 +90,18 @@ public class BookingNotificationService {
         String message = request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
                 ? """
                   💅 Ваша заявка №%d подтверждена администратором!
-                  %s · %s в %s
+                  %s · %s
+                  Мастер — %s
                   До встречи в Luna Nail Studio!"""
-                  .formatted(request.getId(), request.getService(), request.getDesiredDate(), request.getDesiredTime())
+                  .formatted(request.getId(), request.getService(),
+                          request.start().format(BookingRequestService.DATE_TIME), request.specialistLabel())
                 : "Заявка №%d отклонена администратором. Нажмите «Записаться», чтобы выбрать другое время."
                   .formatted(request.getId());
+        if (request.getOriginalId() != null) {
+            message += request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
+                    ? "\nВизит №" + request.getOriginalId() + " перенесён."
+                    : "\nПрежняя запись №" + request.getOriginalId() + " сохранена.";
+        }
         return telegramMessageSender.send(request.getUser().getTelegramId(), message);
     }
 }

@@ -5,6 +5,7 @@ import com.cuper.telegramaibot.entity.BookingDraft;
 import com.cuper.telegramaibot.entity.BotUser;
 import org.springframework.stereotype.Service;
 
+import com.cuper.telegramaibot.keyboard.MainKeyboard;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -17,15 +18,18 @@ public class BookingConversationHandler {
     private final BookingDraftService drafts;
     private final BookingRequestService requests;
     private final Clock clock;
+    private final AppointmentSchedule schedule;
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.uuuu")
             .withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
             .withResolverStyle(ResolverStyle.STRICT);
 
-    public BookingConversationHandler(BookingDraftService drafts, BookingRequestService requests, Clock clock) {
+    public BookingConversationHandler(BookingDraftService drafts, BookingRequestService requests, Clock clock,
+                                      AppointmentSchedule schedule) {
         this.drafts = drafts;
         this.requests = requests;
         this.clock = clock;
+        this.schedule = schedule;
     }
 
     public String start(BotUser user) {
@@ -38,20 +42,32 @@ public class BookingConversationHandler {
                     + "Прервать заполнение можно командой /cancel.\n\nКак вас зовут?";
             case PHONE -> "Напишите номер телефона для связи.";
             case SERVICE -> "Выберите услугу по номеру или названию.\n\n" + SalonCatalog.menu();
-            case DATE -> "На какую дату хотите записаться? Напишите ДД.ММ.ГГГГ или выберите день.";
-            case TIME -> "Во сколько вам удобно? Укажите ЧЧ:ММ с 10:00 до 21:00. "
-                    + "Это пожелание по времени, доступность проверит администратор.";
+            case DATE -> {
+                var week = MainKeyboard.startOfPage(draft, LocalDate.now(clock));
+                yield draft.getService() + " · " + SalonCatalog.duration(draft.getService()) + " мин\n"
+                        + "Мастер — " + (draft.getSpecialist() == null ? SalonCatalog.ANYONE : draft.getSpecialist())
+                        + "\n\nВыберите мастера или сразу день. Можно написать дату в формате ДД.ММ.ГГГГ."
+                        + "\n" + week.format(DATE_FORMAT) + " — " + week.plusDays(6).format(DATE_FORMAT);
+            }
+            case TIME -> draft.getDesiredDate().format(DATE_FORMAT) + " · "
+                    + (draft.getSpecialist() == null ? SalonCatalog.ANYONE : draft.getSpecialist())
+                    + "\n" + (schedule.suggestions(draft).isEmpty()
+                    ? "Время на этот день закончилось. Нажмите «Назад» и выберите другой день."
+                    : "Выберите время или напишите ЧЧ:ММ. Визит подтвердит администратор.");
             case CONFIRMATION -> """
                     Проверьте данные заявки
 
                     👤 %s
                     📞 %s
                     💅 %s
+                    Мастер — %s
                     📅 %s в %s
 
                     Отправить администратору? Выберите «Да» или «Нет»."""
                     .formatted(draft.getClientName(), draft.getPhone(), draft.getService(),
-                            draft.getDesiredDate().format(DATE_FORMAT), draft.getDesiredTime());
+                            draft.getSpecialist() == null ? SalonCatalog.ANYONE : draft.getSpecialist(),
+                            draft.getDesiredDate().format(DATE_FORMAT), draft.getDesiredTime())
+                    + (draft.getOriginalId() == null ? "" : "\nДо подтверждения действует прежняя запись.");
         };
     }
 
@@ -67,7 +83,7 @@ public class BookingConversationHandler {
             return move(d, switch (d.getCurrentStep()) {
                 case NAME, PHONE -> NAME;
                 case SERVICE -> PHONE;
-                case DATE -> SERVICE;
+                case DATE -> d.getOriginalId() == null ? SERVICE : DATE;
                 case TIME -> DATE;
                 case CONFIRMATION -> TIME;
             });
@@ -89,8 +105,35 @@ public class BookingConversationHandler {
                 String service = SalonCatalog.parse(answer);
                 if (service == null) return prompt(d);
                 d.setService(service);
+                var options = SalonCatalog.qualified(service);
+                d.setSpecialist(options.size() == 1 ? options.getFirst() : null);
+                d.setCalendarStart(now.toLocalDate());
                 return move(d, DATE);
             case DATE:
+                LocalDate today = now.toLocalDate();
+                var start = MainKeyboard.startOfPage(d, today);
+                if (answer.equals("Неделя →") || answer.equals("← Неделя")) {
+                    var next = start.plusWeeks(answer.equals("Неделя →") ? 1 : -1);
+                    d.setCalendarStart(next.isBefore(today) ? today : next);
+                    return move(d, DATE);
+                }
+                if (SalonCatalog.ANYONE.equalsIgnoreCase(answer)) {
+                    d.setSpecialist(null);
+                    return move(d, DATE);
+                }
+                for (String name : SalonCatalog.qualified(d.getService())) {
+                    if (name.equalsIgnoreCase(answer)) {
+                        d.setSpecialist(name);
+                        return move(d, DATE);
+                    }
+                }
+                for (int i = 0; i < 7; i++) {
+                    var candidate = start.plusDays(i);
+                    if (MainKeyboard.dayLabel(candidate).equalsIgnoreCase(answer)) {
+                        answer = candidate.format(DATE_FORMAT);
+                        break;
+                    }
+                }
                 LocalDate date;
                 try {
                     date = switch (answer) {
@@ -117,20 +160,31 @@ public class BookingConversationHandler {
                 if (!d.getDesiredDate().atTime(time).isAfter(now)) {
                     return "Это время прошло.\n" + move(d, DATE);
                 }
+                if (!schedule.canRequest(d, time)) {
+                    return "Визит пересекается с другой записью или закончится после закрытия. Выберите другое время.";
+                }
                 d.setDesiredTime(time);
                 return move(d, CONFIRMATION);
             case CONFIRMATION:
                 if (answer.equalsIgnoreCase("нет")) {
                     drafts.deleteByUser(d.getUser());
-                    return "Заявка отменена. Данные анкеты удалены.";
+                    return d.getOriginalId() == null ? "Заявка отменена. Данные анкеты удалены."
+                            : "Перенос отменён. Прежняя запись сохранена.";
                 }
                 if (!answer.equalsIgnoreCase("да")) return "Ответьте «Да», «Нет» или нажмите «Назад».";
                 if (!d.getDesiredDate().atTime(d.getDesiredTime()).isAfter(now)) {
                     return "Это время уже прошло.\n" + move(d, DATE);
                 }
-                Long id = requests.createRequest(d);
+                if (!schedule.canRequest(d, d.getDesiredTime())) {
+                    return "Время уже занято.\n" + move(d, TIME);
+                }
+                var submission = requests.createRequest(d);
                 drafts.deleteByUser(d.getUser());
-                return "Заявка №" + id + " сохранена. Время ещё не подтверждено. "
+                if (submission.error() != null) return submission.error();
+                if (d.getOriginalId() != null) {
+                    return "Запрос на перенос №" + submission.id() + " сохранён. До подтверждения действует прежняя запись.";
+                }
+                return "Заявка №" + submission.id() + " сохранена. Время ещё не подтверждено. "
                         + "Сообщу о решении администратора здесь.";
             default:
                 throw new IllegalStateException("Unexpected booking step");
