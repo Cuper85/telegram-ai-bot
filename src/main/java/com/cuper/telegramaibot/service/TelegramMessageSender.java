@@ -1,7 +1,6 @@
 package com.cuper.telegramaibot.service;
 
-import com.cuper.telegramaibot.keyboard.MainKeyboard;
-import com.cuper.telegramaibot.entity.BookingDraft.BookingStep;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboardMarkup;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -11,11 +10,9 @@ import org.telegram.telegrambots.meta.generics.TelegramClient;
 public class TelegramMessageSender {
 
     private final TelegramClient telegramClient;
-    private final MainKeyboard mainKeyboard;
 
-    public TelegramMessageSender(TelegramClient telegramClient, MainKeyboard mainKeyboard) {
+    public TelegramMessageSender(TelegramClient telegramClient) {
         this.telegramClient = telegramClient;
-        this.mainKeyboard = mainKeyboard;
     }
 
     public boolean send(Long chatId, String text) {
@@ -23,12 +20,12 @@ public class TelegramMessageSender {
         return send(SendMessage.builder().chatId(chatId.toString()).text(text).build());
     }
 
-    public boolean send(Long chatId, String text, BookingStep step) {
+    public boolean send(Long chatId, String text, ReplyKeyboardMarkup keyboard) {
 
         SendMessage message = SendMessage.builder()
                 .chatId(chatId.toString())
                 .text(text)
-                .replyMarkup(mainKeyboard.create(step))
+                .replyMarkup(keyboard)
                 .build();
 
         return send(message);

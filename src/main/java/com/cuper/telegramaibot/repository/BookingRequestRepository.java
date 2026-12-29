@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import org.springframework.data.jpa.repository.Query;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +17,12 @@ public interface BookingRequestRepository extends JpaRepository<BookingRequest, 
     Optional<BookingRequest> findLockedById(Long id);
 
     List<BookingRequest> findTop20ByNotifyAtLessThanEqualOrderByNotifyAt(Instant now);
-    List<BookingRequest> findTop5ByUserOrderByIdDesc(BotUser user);
+    @Query("select r.originalId from BookingRequest r where r.id = ?1")
+    Optional<Long> originalFor(Long id);
+
+    Optional<BookingRequest> findByOriginalIdAndStatus(Long id, BookingRequest.BookingStatus status);
+    List<BookingRequest> findByDesiredDateAndStatus(LocalDate date, BookingRequest.BookingStatus status);
+    List<BookingRequest> findTop20ByRemindAtLessThanEqualAndNotifyAtIsNullOrderByRemindAt(Instant now);
+    List<BookingRequest> findByUserOrderByIdDesc(BotUser user, org.springframework.data.domain.Pageable page);
     List<BookingRequest> findTop20ByStatusOrderByIdAsc(BookingRequest.BookingStatus status);
 }

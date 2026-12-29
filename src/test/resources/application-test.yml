@@ -15,4 +15,5 @@ gemini:
   key: ""
 booking:
   retry-ms: 3600000
+  reminder-poll-ms: 3600000
   zone: Europe/Moscow

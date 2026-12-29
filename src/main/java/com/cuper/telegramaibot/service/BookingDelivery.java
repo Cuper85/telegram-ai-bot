@@ -48,7 +48,7 @@ public class BookingDelivery {
         var job = tx.execute(s -> requests.findLockedById(id)
                 .filter(r -> r.claim(clock.instant())).orElse(null));
         if (job == null) return;
-        boolean sent = job.getStatus() == WAITING_CONFIRMATION
+        boolean sent = job.getStatus() == WAITING_CONFIRMATION || job.isWithdrawn()
                 ? notifications.notifyAdmin(job) : notifications.notifyClient(job);
         if (!sent) log.warn("Telegram delivery pending for request {}, attempt {}", id, job.getAttempts());
         tx.executeWithoutResult(s -> requests.findLockedById(id)

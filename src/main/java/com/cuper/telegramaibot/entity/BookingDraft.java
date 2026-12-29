@@ -27,6 +27,17 @@ public class BookingDraft {
     @JoinColumn(name = "user_id", nullable = false, unique = true)
     private BotUser user;
 
+    private String specialist;
+    private LocalDate calendarStart;
+    private Long originalId;
+
+    public String getSpecialist() { return specialist; }
+    public void setSpecialist(String name) { specialist = name; }
+    public Long getOriginalId() { return originalId; }
+    public void setOriginalId(Long id) { originalId = id; }
+    public LocalDate getCalendarStart() { return calendarStart; }
+    public void setCalendarStart(LocalDate date) { calendarStart = date; }
+
     private String clientName;
 
     private String phone;
