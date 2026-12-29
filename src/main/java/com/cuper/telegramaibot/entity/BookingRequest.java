@@ -48,6 +48,32 @@ public class BookingRequest {
     // Nullable for rows created before the local calendar was introduced.
     private String specialist;
     private Integer durationMinutes;
+    private Integer quotedPrice;
+    private Boolean quotedStartingAt;
+    private Boolean cancelledByStudio;
+
+    public void quote(Offering service) {
+        durationMinutes = service.getMinutes();
+        quotedPrice = service.getPrice();
+        quotedStartingAt = service.isStartingAt();
+    }
+
+    public void preserveQuote(BookingRequest source) {
+        durationMinutes = source.duration();
+        quotedPrice = source.quotedPrice;
+        quotedStartingAt = source.quotedStartingAt;
+    }
+
+    public boolean isQuotedStartingAt() { return Boolean.TRUE.equals(quotedStartingAt); }
+    public Integer getQuotedPrice() { return quotedPrice; }
+    public boolean isCancelledByStudio() { return Boolean.TRUE.equals(cancelledByStudio); }
+
+    public void cancelByStudio() {
+        status = BookingStatus.CANCELLED;
+        cancelledByStudio = true;
+        remindAt = null;
+    }
+
     @Column(name = "original_id")
     private Long originalId;
     private Long replacedBy;

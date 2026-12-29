@@ -13,11 +13,13 @@ public class MessageHandler {
             + "или нажать «Записаться» и оставить заявку.";
     private final DialogRouter router;
     private final AIService ai;
+    private final StudioCatalog catalog;
     private final TelegramMessageSender sender;
     private final ChatMessageService history;
 
     public MessageHandler(DialogRouter router, AIService ai, TelegramMessageSender sender,
-                          ChatMessageService history) {
+                          ChatMessageService history, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.router = router;
         this.ai = ai;
         this.sender = sender;
@@ -39,6 +41,7 @@ public class MessageHandler {
 
     private String consult(BotUser user) {
         try {
+            if (!catalog.settings().isAssistant()) return FALLBACK;
             String text = ai.ask(history.getHistory(user));
             if (text != null && !text.isBlank() && text.length() <= 4096) return text;
         } catch (RuntimeException ex) {

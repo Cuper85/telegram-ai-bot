@@ -22,6 +22,13 @@ public class TelegramMessageSender {
 
     public boolean send(Long chatId, String text, ReplyKeyboardMarkup keyboard) {
 
+        // A configurable catalogue may exceed Telegram's message limit. Keep its keyboard on the last part.
+        while (text.length() > 4096) {
+            int cut = text.lastIndexOf('\n', 4095) + 1;
+            if (cut == 0) cut = Character.isHighSurrogate(text.charAt(4095)) ? 4095 : 4096;
+            if (!send(chatId, text.substring(0, cut))) return false;
+            text = text.substring(cut);
+        }
         SendMessage message = SendMessage.builder()
                 .chatId(chatId.toString())
                 .text(text)

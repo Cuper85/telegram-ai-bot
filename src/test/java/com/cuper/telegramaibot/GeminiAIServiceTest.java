@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GeminiAIServiceTest {
     @Test void noKeyRequiresNoNetwork() {
-        assertEquals("", new GeminiAIService("", "offline").ask(List.of()));
+        assertEquals("", new GeminiAIService("", "offline", org.mockito.Mockito.mock(com.cuper.telegramaibot.service.StudioCatalog.class)).ask(List.of()));
     }
 
     @Test void removeContactsBeforePersistingHistory() {

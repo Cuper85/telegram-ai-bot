@@ -16,13 +16,15 @@ import static com.cuper.telegramaibot.entity.BookingRequest.BookingStatus.CONFIR
 
 @Service
 public class VisitReminders {
+    private final StudioCatalog catalog;
     private final BookingRequestRepository requests;
     private final TelegramMessageSender telegram;
     private final Clock clock;
     private final TransactionTemplate tx;
 
     public VisitReminders(BookingRequestRepository requests, TelegramMessageSender telegram,
-                          Clock clock, PlatformTransactionManager manager) {
+                          Clock clock, PlatformTransactionManager manager, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.requests = requests;
         this.telegram = telegram;
         this.clock = clock;
@@ -50,7 +52,7 @@ public class VisitReminders {
             return row;
         });
         if (visit == null) return;
-        String text = "Напоминаем о визите №" + id + " в Luna Nail Studio.\n"
+        String text = "Напоминаем о визите №" + id + " в " + catalog.settings().getTitle() + ".\n"
                 + visit.start().format(BookingRequestService.DATE_TIME) + " · " + visit.specialistLabel()
                 + "\n" + visit.getService() + "\nПеренести или отменить визит можно в разделе «Мои заявки».";
         if (telegram.send(visit.getUser().getTelegramId(), text)) {

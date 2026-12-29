@@ -1,5 +1,6 @@
 package com.cuper.telegramaibot.keyboard;
 
+import com.cuper.telegramaibot.service.StudioCatalog;
 import com.cuper.telegramaibot.booking.SalonCatalog;
 import com.cuper.telegramaibot.entity.BookingDraft;
 import com.cuper.telegramaibot.service.AppointmentSchedule;
@@ -17,11 +18,13 @@ import java.util.stream.IntStream;
 
 @Component
 public class MainKeyboard {
+    private final StudioCatalog catalog;
     private final AppointmentSchedule schedule;
     private final Clock clock;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EE dd.MM", Locale.forLanguageTag("ru"));
 
-    public MainKeyboard(AppointmentSchedule schedule, Clock clock) {
+    public MainKeyboard(AppointmentSchedule schedule, Clock clock, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.schedule = schedule;
         this.clock = clock;
     }
@@ -52,7 +55,7 @@ public class MainKeyboard {
     private void calendar(List<KeyboardRow> rows, BookingDraft draft) {
         var today = LocalDate.now(clock);
         var start = startOfPage(draft, today);
-        var staff = new ArrayList<>(SalonCatalog.qualified(draft.getService()));
+        var staff = new ArrayList<>(catalog.qualified(draft.getService()));
         if (staff.size() > 1) staff.add(SalonCatalog.ANYONE);
         grid(rows, staff, 2);
         grid(rows, IntStream.range(0, 7).mapToObj(start::plusDays)
@@ -68,7 +71,7 @@ public class MainKeyboard {
             rows.add(row("Мои заявки", "💬 Новый диалог"));
         } else {
             switch (draft.getCurrentStep()) {
-                case SERVICE -> rows.add(row("1", "2", "3", "4", "5"));
+                case SERVICE -> grid(rows, catalog.bookable().stream().map(o -> o.getId().toString()).toList(), 5);
                 case DATE -> calendar(rows, draft);
                 case TIME -> grid(rows, schedule.suggestions(draft).stream().map(Object::toString).toList(), 4);
                 case CONFIRMATION -> rows.add(row("Да", "Нет"));

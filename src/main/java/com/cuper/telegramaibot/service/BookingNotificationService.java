@@ -12,13 +12,15 @@ import java.util.List;
 
 @Service
 public class BookingNotificationService {
+    private final StudioCatalog catalog;
 
     private final TelegramMessageSender telegramMessageSender;
 
     @Value("${telegram.admin-chat-id}")
     private Long adminChatId;
 
-    public BookingNotificationService(TelegramMessageSender telegramMessageSender) {
+    public BookingNotificationService(TelegramMessageSender telegramMessageSender, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.telegramMessageSender = telegramMessageSender;
     }
 
@@ -87,14 +89,19 @@ public class BookingNotificationService {
     }
 
     public boolean notifyClient(BookingRequest request) {
+        if (request.isCancelledByStudio()) {
+            return telegramMessageSender.send(request.getUser().getTelegramId(),
+                    "Студия отменила визит №" + request.getId() + " на "
+                    + request.start().format(BookingRequestService.DATE_TIME) + ". Выберите новое время через /book.");
+        }
         String message = request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
                 ? """
                   💅 Ваша заявка №%d подтверждена администратором!
                   %s · %s
                   Мастер — %s
-                  До встречи в Luna Nail Studio!"""
+                  До встречи в %s!"""
                   .formatted(request.getId(), request.getService(),
-                          request.start().format(BookingRequestService.DATE_TIME), request.specialistLabel())
+                          request.start().format(BookingRequestService.DATE_TIME), request.specialistLabel(), catalog.settings().getTitle())
                 : "Заявка №%d отклонена администратором. Нажмите «Записаться», чтобы выбрать другое время."
                   .formatted(request.getId());
         if (request.getOriginalId() != null) {

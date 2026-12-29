@@ -15,6 +15,7 @@ import static com.cuper.telegramaibot.entity.BookingDraft.BookingStep.*;
 
 @Service
 public class BookingConversationHandler {
+    private final StudioCatalog catalog;
     private final BookingDraftService drafts;
     private final BookingRequestService requests;
     private final Clock clock;
@@ -25,7 +26,8 @@ public class BookingConversationHandler {
             .withResolverStyle(ResolverStyle.STRICT);
 
     public BookingConversationHandler(BookingDraftService drafts, BookingRequestService requests, Clock clock,
-                                      AppointmentSchedule schedule) {
+                                      AppointmentSchedule schedule, StudioCatalog catalog) {
+        this.catalog = catalog;
         this.drafts = drafts;
         this.requests = requests;
         this.clock = clock;
@@ -41,10 +43,10 @@ public class BookingConversationHandler {
             case NAME -> "Для заявки нужны имя и телефон. Их увидит администратор студии. "
                     + "Прервать заполнение можно командой /cancel.\n\nКак вас зовут?";
             case PHONE -> "Напишите номер телефона для связи.";
-            case SERVICE -> "Выберите услугу по номеру или названию.\n\n" + SalonCatalog.menu();
+            case SERVICE -> "Выберите услугу по номеру или названию.\n\n" + catalog.menu();
             case DATE -> {
                 var week = MainKeyboard.startOfPage(draft, LocalDate.now(clock));
-                yield draft.getService() + " · " + SalonCatalog.duration(draft.getService()) + " мин\n"
+                yield draft.getService() + " · " + schedule.duration(draft) + " мин\n"
                         + "Мастер — " + (draft.getSpecialist() == null ? SalonCatalog.ANYONE : draft.getSpecialist())
                         + "\n\nВыберите мастера или сразу день. Можно написать дату в формате ДД.ММ.ГГГГ."
                         + "\n" + week.format(DATE_FORMAT) + " — " + week.plusDays(6).format(DATE_FORMAT);
@@ -102,10 +104,10 @@ public class BookingConversationHandler {
                 d.setPhone(phone);
                 return move(d, SERVICE);
             case SERVICE:
-                String service = SalonCatalog.parse(answer);
+                String service = catalog.parse(answer);
                 if (service == null) return prompt(d);
                 d.setService(service);
-                var options = SalonCatalog.qualified(service);
+                var options = catalog.qualified(service);
                 d.setSpecialist(options.size() == 1 ? options.getFirst() : null);
                 d.setCalendarStart(now.toLocalDate());
                 return move(d, DATE);
@@ -121,7 +123,7 @@ public class BookingConversationHandler {
                     d.setSpecialist(null);
                     return move(d, DATE);
                 }
-                for (String name : SalonCatalog.qualified(d.getService())) {
+                for (String name : catalog.qualified(d.getService())) {
                     if (name.equalsIgnoreCase(answer)) {
                         d.setSpecialist(name);
                         return move(d, DATE);
