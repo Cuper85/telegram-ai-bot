@@ -1,34 +1,26 @@
 spring:
-
   application:
     name: telegram-ai-bot
-
   datasource:
-    url: jdbc:postgresql://localhost:5432/telegram_ai_bot
-    username: postgres
-    password: n20yChA26nGwaNt
-
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
   jpa:
     hibernate:
-      ddl-auto: update
-
-    show-sql: true
-
+      ddl-auto: ${DB_DDL_AUTO:update}
     open-in-view: false
-
-    properties:
-      hibernate:
-        format_sql: true
+    show-sql: false
 
 telegram:
   bot:
     username: ${TELEGRAM_BOT_USERNAME}
     token: ${TELEGRAM_BOT_TOKEN}
-
-logging:
-  level:
-    root: INFO
-    com.cuper.telegramaibot: DEBUG
+  admin-chat-id: ${TELEGRAM_ADMIN_CHAT_ID}
 
 booking:
   mode: MANUAL
+  zone: ${SALON_ZONE:Europe/Moscow}
+
+gemini:
+  key: ${GEMINI_API_KEY:${GOOGLE_API_KEY:}}
+  model: ${GEMINI_MODEL:gemini-3.1-flash-lite}

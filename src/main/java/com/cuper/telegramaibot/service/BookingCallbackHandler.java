@@ -31,7 +31,7 @@ public class BookingCallbackHandler {
         }
 
         String data = callbackQuery.getData();
-        String[] parts = data.split(":");
+        String[] parts = data == null ? new String[0] : data.split(":");
 
         if (parts.length != 3 || !parts[0].equals("booking")) {
             answerCallback(callbackQuery.getId(),
@@ -74,7 +74,7 @@ public class BookingCallbackHandler {
         try {
             telegramClient.execute(answer);
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            // Telegram can expire the callback after the decision has already been committed.
         }
     }
 }

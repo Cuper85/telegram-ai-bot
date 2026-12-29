@@ -8,7 +8,7 @@ import java.util.List;
 
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
 
-    List<ChatMessage> findByUserOrderByCreatedAtAsc(BotUser user);
+    List<ChatMessage> findTop12ByUserAndAiContextTrueOrderByIdDesc(BotUser user);
 
     void deleteByUser(BotUser user);
 }

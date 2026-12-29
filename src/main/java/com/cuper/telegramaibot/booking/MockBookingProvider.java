@@ -2,7 +2,7 @@ package com.cuper.telegramaibot.booking;
 
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -14,13 +14,7 @@ public class MockBookingProvider implements BookingProvider {
 
     @Override
     public List<ServiceInfo> getServices() {
-        return List.of(
-                new ServiceInfo(1L, "Маникюр без покрытия", 60, new BigDecimal("1200")),
-                new ServiceInfo(2L, "Маникюр с гель-лаком", 120, new BigDecimal("2200")),
-                new ServiceInfo(3L, "Снятие покрытия", 30, new BigDecimal("400")),
-                new ServiceInfo(4L, "Укрепление ногтей", 30, new BigDecimal("500")),
-                new ServiceInfo(5L, "Дизайн", 30, new BigDecimal("200"))
-        );
+        return SalonCatalog.SERVICES;
     }
 
     @Override

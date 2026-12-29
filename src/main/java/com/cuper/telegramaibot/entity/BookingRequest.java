@@ -1,12 +1,13 @@
 package com.cuper.telegramaibot.entity;
 
 import jakarta.persistence.*;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "booking_requests")
+@Table(name = "booking_requests", indexes = @Index(columnList = "notify_at"))
 public class BookingRequest {
 
     public enum BookingStatus {NEW, WAITING_CONFIRMATION, CONFIRMED, CANCELLED}
@@ -40,6 +41,30 @@ public class BookingRequest {
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    // A null deadline means no notification is pending (including pre-upgrade rows).
+    @Column(name = "notify_at")
+    private Instant notifyAt;
+    private Integer attempts;
+
+    public void queueNotification(Instant now) {
+        notifyAt = now;
+        attempts = 0;
+    }
+
+    public boolean claim(Instant now) {
+        if (notifyAt == null || notifyAt.isAfter(now)) return false;
+        attempts++;
+        notifyAt = now.plusSeconds(120);
+        return true;
+    }
+
+    public int getAttempts() { return attempts == null ? 0 : attempts; }
+    public Instant getNotifyAt() { return notifyAt; }
+
+    public void finishAttempt(Instant now, boolean sent) {
+        notifyAt = sent ? null : now.plusSeconds(Math.min(3600L, 15L << Math.min(8, attempts - 1)));
+    }
 
     public BookingRequest() {
         this.createdAt = LocalDateTime.now();

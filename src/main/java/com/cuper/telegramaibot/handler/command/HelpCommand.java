@@ -22,7 +22,13 @@ public class HelpCommand implements BotCommand {
         return """
             Доступные команды:
             /start - начать работу
-            /help - помощь
+            /book — оставить заявку или вернуться к анкете
+            /services — услуги и цены
+            /back — предыдущий шаг
+            /cancel — удалить черновик
+            /requests — последние заявки
+            /newDialog — удалить историю и черновик
+            /help — помощь
             """;
     }
 }

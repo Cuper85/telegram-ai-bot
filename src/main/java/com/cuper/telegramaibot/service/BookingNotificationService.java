@@ -22,10 +22,7 @@ public class BookingNotificationService {
         this.telegramMessageSender = telegramMessageSender;
     }
 
-    public void notifyAdmin(BookingRequest request) {
-
-        System.out.println("ADMIN CHAT ID: " + adminChatId);
-        System.out.println("BOOKING ID: " + request.getId());
+    public boolean notifyAdmin(BookingRequest request) {
 
         String messageText = """
                 💅 НОВАЯ ЗАЯВКА НА ЗАПИСЬ
@@ -75,6 +72,18 @@ public class BookingNotificationService {
                 .replyMarkup(keyboard)
                 .build();
 
-        telegramMessageSender.send(message);
+        return telegramMessageSender.send(message);
+    }
+
+    public boolean notifyClient(BookingRequest request) {
+        String message = request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
+                ? """
+                  💅 Ваша заявка №%d подтверждена администратором!
+                  %s · %s в %s
+                  До встречи в Luna Nail Studio!"""
+                  .formatted(request.getId(), request.getService(), request.getDesiredDate(), request.getDesiredTime())
+                : "Заявка №%d отклонена администратором. Нажмите «Записаться», чтобы выбрать другое время."
+                  .formatted(request.getId());
+        return telegramMessageSender.send(request.getUser().getTelegramId(), message);
     }
 }

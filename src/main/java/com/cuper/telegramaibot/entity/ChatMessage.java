@@ -40,6 +40,14 @@ public class ChatMessage {
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    // Legacy rows may contain booking details. Only new, filtered FAQ messages opt in.
+    @Column(name = "ai_context")
+    private Boolean aiContext;
+
+    public void allowAiContext() {
+        this.aiContext = true;
+    }
+
     public ChatMessage() {
         this.createdAt = LocalDateTime.now();
     }
