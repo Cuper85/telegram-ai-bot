@@ -20,6 +20,6 @@ public class StartCommand implements BotCommand {
     @Override
     public String execute(Update update) {
 
-        return "Привет! 👋 Я Telegram AI Bot.";
+        return "Здравствуйте! 🌙 Я помощник Luna Nail Studio. Подскажу цены и помогу оставить заявку. Время визита подтвердит администратор.";
     }
 }

@@ -19,14 +19,21 @@ public class ChatMessageService {
 
     public ChatMessage save(BotUser user, ChatMessage.MessageRole role, String text) {
 
-        ChatMessage message = new ChatMessage(user, role, text);
+        ChatMessage message = new ChatMessage(user, role, sanitize(text));
+        message.allowAiContext();
 
         return chatMessageRepository.save(message);
     }
 
     public List<ChatMessage> getHistory(BotUser user) {
 
-        return chatMessageRepository.findByUserOrderByCreatedAtAsc(user);
+        return chatMessageRepository.findTop12ByUserAndAiContextTrueOrderByIdDesc(user).reversed();
+    }
+
+    public static String sanitize(String text) {
+        String clean = text.replaceAll("(?U)\\+?(?:\\d[\\s().-]*){7,}", "[телефон] ")
+                .replaceAll("(?U)\\S*@\\S+", "[контакт]").strip();
+        return clean.substring(0, clean.offsetByCodePoints(0, Math.min(800, clean.codePointCount(0, clean.length()))));
     }
 
     @Transactional

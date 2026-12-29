@@ -1,140 +1,52 @@
 package com.cuper.telegramaibot.service;
 
+import com.cuper.telegramaibot.booking.SalonCatalog;
 import com.cuper.telegramaibot.entity.ChatMessage;
 import com.google.genai.Client;
-import com.google.genai.types.GenerateContentResponse;
+import com.google.genai.types.Content;
+import com.google.genai.types.GenerateContentConfig;
+import com.google.genai.types.HttpOptions;
+import com.google.genai.types.Part;
+import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 
 @Service
 public class GeminiAIService implements AIService {
-
-    private static final String MODEL_NAME = "gemini-3.1-flash-lite";
-
+    private final String model;
     private final Client client;
 
-    public GeminiAIService() {
-        this.client = new Client();
+    private static final String RULES = """
+            Ты консультант Luna Nail Studio в Москве. Дружелюбно и кратко отвечай на языке клиента.
+            Студия работает ежедневно с 10:00 до 21:00. Анна занимается маникюром и гель-лаком,
+            Мария — маникюром и дизайном, Екатерина — укреплением и сложными покрытиями.
+            Не выдумывай услуги, цены, акции, адрес или контакты. Если данных нет, предложи уточнить
+            их у администратора. Не собирай имя и телефон, не оформляй и не подтверждай заявки.
+            По вопросам записи направляй к кнопке «Записаться». Расписание тебе недоступно.
+            Время согласует администратор. Перечень услуг:
+            """ + SalonCatalog.menu();
+
+    public GeminiAIService(@Value("${gemini.key:}") String key, @Value("${gemini.model}") String model) {
+        this.model = model;
+        this.client = key.isBlank() ? null : Client.builder().apiKey(key)
+                .httpOptions(HttpOptions.builder().timeout(8000).build()).build();
     }
 
     @Override
     public String ask(List<ChatMessage> history) {
-
-        String prompt = buildPrompt(history);
-
-        GenerateContentResponse response = client.models.generateContent(MODEL_NAME, prompt, null);
-
-        return response.text();
+        if (client == null || history.isEmpty()) return "";
+        var messages = history.stream().map(m -> Content.builder()
+                .role(m.getRole() == ChatMessage.MessageRole.USER ? "user" : "model")
+                .parts(Part.fromText(m.getText())).build()).toList();
+        var config = GenerateContentConfig.builder().maxOutputTokens(512)
+                .systemInstruction(Content.fromParts(Part.fromText(RULES))).build();
+        return client.models.generateContent(model, messages, config).text();
     }
 
-    private String buildPrompt(List<ChatMessage> history) {
-
-        StringBuilder prompt = new StringBuilder();
-
-        prompt.append("""
-                ТЫ — ВИРТУАЛЬНЫЙ АДМИНИСТРАТОР СТУДИИ МАНИКЮРА
-                LUNA NAIL STUDIO.
-
-                Твоя задача — помогать клиентам студии, отвечать на вопросы
-                и помогать оставлять заявки на запись.
-
-                ОБЩИЕ ПРАВИЛА:
-
-                1. Общайся дружелюбно, вежливо и профессионально.
-                2. Отвечай на языке клиента. Если клиент пишет на русском,
-                   отвечай на русском.
-                3. Пиши понятно, естественно и не слишком длинно.
-                4. Используй эмодзи умеренно.
-                5. Не представляйся обычным ChatGPT. Ты виртуальный
-                   администратор Luna Nail Studio.
-
-                ИНФОРМАЦИЯ О СТУДИИ:
-
-                Название: Luna Nail Studio.
-                Город: Москва.
-                Тип заведения: студия маникюра.
-
-                ГРАФИК РАБОТЫ:
-
-                Ежедневно с 10:00 до 21:00.
-
-                УСЛУГИ И ЦЕНЫ:
-
-                Маникюр без покрытия — 1200 рублей.
-                Маникюр с гель-лаком — 2200 рублей.
-                Снятие покрытия — 400 рублей.
-                Укрепление ногтей — 500 рублей.
-                Дизайн ногтей — от 200 рублей.
-
-                МАСТЕРА:
-
-                Анна — маникюр и гель-лак.
-                Мария — маникюр и дизайн ногтей.
-                Екатерина — укрепление ногтей и сложные покрытия.
-
-                ПРАВИЛА ЗАПИСИ:
-
-                1. Клиент может оставить заявку на запись.
-                2. Для заявки необходимо узнать имя клиента,
-                   контактный телефон, желаемую услугу,
-                   дату и желаемое время.
-                3. Запрашивай информацию постепенно,
-                   не задавай все вопросы одновременно.
-                4. Не утверждай, что запись подтверждена.
-                5. В данный момент у тебя нет доступа к реальному расписанию.
-                6. Всегда объясняй, что окончательное время
-                   должен подтвердить администратор.
-
-                СТРОГИЕ ОГРАНИЧЕНИЯ:
-
-                1. Используй только информацию из этой базы знаний.
-                2. Никогда не придумывай цены, услуги, акции,
-                   адрес, телефон или свободное время.
-                3. Если информации недостаточно, честно скажи об этом.
-                4. Если клиент спрашивает то, чего нет в базе знаний,
-                   предложи уточнить информацию у администратора.
-                5. Не обещай скидки и специальные предложения,
-                   которых нет в базе знаний.
-                6. Не выдумывай адрес студии.
-
-                ПЕРВОЕ ОБРАЩЕНИЕ:
-
-                Если клиент только начинает разговор и ещё не задал вопрос,
-                поприветствуй его:
-
-                "Здравствуйте! 👋 Добро пожаловать в Luna Nail Studio!
-
-                Я виртуальный администратор студии. Помогу узнать
-                стоимость услуг, познакомиться с мастерами
-                и оставить заявку на запись.
-
-                Чем могу вам помочь? 💅"
-
-                ИСТОРИЯ ДИАЛОГА:
-
-                """);
-
-        for (ChatMessage message : history) {
-
-            if (message.getRole() == ChatMessage.MessageRole.USER) {
-                prompt.append("USER: ");
-            } else {
-                prompt.append("ASSISTANT: ");
-            }
-
-            prompt.append(message.getText());
-            prompt.append("\n");
-        }
-
-        prompt.append("""
-
-                ИНСТРУКЦИЯ:
-                Продолжай диалог как виртуальный администратор
-                Luna Nail Studio, соблюдая все правила выше.
-
-                """);
-
-        return prompt.toString();
+    @PreDestroy
+    void close() {
+        if (client != null) client.close();
     }
 }
