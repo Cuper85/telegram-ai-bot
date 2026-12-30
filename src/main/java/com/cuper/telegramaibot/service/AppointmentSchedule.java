@@ -65,8 +65,32 @@ public class AppointmentSchedule {
         var names = candidates(draft.getService(), draft.getSpecialist(), false);
         var slots = new ArrayList<LocalTime>();
         int minutes = duration(draft);
-        for (LocalTime time = OPEN; time.isBefore(CLOSE); time = time.plusMinutes(30)) {
-            if (available(names, busy, day.atTime(time), minutes,
+        // An administrative decline isn't a reservation. Hide it only from this client's
+        // suggestions for the same service and staff choice, never from the shared calendar.
+        var omitted = new HashSet<LocalTime>();
+        if (draft.getUser() != null) {
+            requests.findByUserAndDesiredDateAndServiceAndStatus(draft.getUser(), day, draft.getService(),
+                            BookingRequest.BookingStatus.CANCELLED).stream()
+                    .filter(BookingRequest::isDeclined)
+                    .filter(r -> Objects.equals(r.getSpecialist(), draft.getSpecialist()))
+                    .forEach(r -> omitted.add(r.getDesiredTime()));
+        }
+        // A shift or a previous visit can end off the half-hour grid. Include the
+        // start of each such gap so a procedure that fits exactly is still offered.
+        var starts = new TreeSet<LocalTime>();
+        for (LocalTime time = OPEN; time.isBefore(CLOSE); time = time.plusMinutes(30)) starts.add(time);
+        for (var person : names) person.shiftStart(day).ifPresent(starts::add);
+        for (var r : busy) {
+            if (r.getSpecialist() == null || names.stream().anyMatch(p -> p.getName().equals(r.getSpecialist()))) {
+                starts.add(r.start().plusMinutes(r.duration()).toLocalTime());
+            }
+            if (r.getId().equals(draft.getOriginalId())
+                    && (draft.getSpecialist() == null || draft.getSpecialist().equals(r.getSpecialist()))) {
+                omitted.add(r.getDesiredTime());
+            }
+        }
+        for (LocalTime time : starts) {
+            if (!omitted.contains(time) && available(names, busy, day.atTime(time), minutes,
                     draft.getOriginalId()).isPresent()) slots.add(time);
         }
         return slots;

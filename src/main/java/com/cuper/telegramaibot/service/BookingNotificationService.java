@@ -13,13 +13,16 @@ import java.util.List;
 @Service
 public class BookingNotificationService {
     private final StudioCatalog catalog;
+    private final RebookingService rebooking;
 
     private final TelegramMessageSender telegramMessageSender;
 
     @Value("${telegram.admin-chat-id}")
     private Long adminChatId;
 
-    public BookingNotificationService(TelegramMessageSender telegramMessageSender, StudioCatalog catalog) {
+    public BookingNotificationService(TelegramMessageSender telegramMessageSender, StudioCatalog catalog,
+                                      RebookingService rebooking) {
+        this.rebooking = rebooking;
         this.catalog = catalog;
         this.telegramMessageSender = telegramMessageSender;
     }
@@ -94,20 +97,18 @@ public class BookingNotificationService {
                     "Студия отменила визит №" + request.getId() + " на "
                     + request.start().format(BookingRequestService.DATE_TIME) + ". Выберите новое время через /book.");
         }
-        String message = request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
-                ? """
-                  💅 Ваша заявка №%d подтверждена администратором!
-                  %s · %s
-                  Мастер — %s
-                  До встречи в %s!"""
-                  .formatted(request.getId(), request.getService(),
-                          request.start().format(BookingRequestService.DATE_TIME), request.specialistLabel(), catalog.settings().getTitle())
-                : "Заявка №%d отклонена администратором. Нажмите «Записаться», чтобы выбрать другое время."
-                  .formatted(request.getId());
+        if (request.isDeclined()) return telegramMessageSender.send(rebooking.offer(request));
+        if (request.getStatus() != BookingRequest.BookingStatus.CONFIRMED) return false;
+        String message = """
+                💅 Ваша заявка №%d подтверждена администратором!
+                %s · %s
+                Мастер — %s
+                До встречи в %s!"""
+                .formatted(request.getId(), request.getService(),
+                        request.start().format(BookingRequestService.DATE_TIME), request.specialistLabel(),
+                        catalog.settings().getTitle());
         if (request.getOriginalId() != null) {
-            message += request.getStatus() == BookingRequest.BookingStatus.CONFIRMED
-                    ? "\nВизит №" + request.getOriginalId() + " перенесён."
-                    : "\nПрежняя запись №" + request.getOriginalId() + " сохранена.";
+            message += "\nВизит №" + request.getOriginalId() + " перенесён.";
         }
         return telegramMessageSender.send(request.getUser().getTelegramId(), message);
     }

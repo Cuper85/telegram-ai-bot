@@ -88,6 +88,10 @@ public class BookingRequest {
     public Long getOriginalId() { return originalId; }
     public void setOriginalId(Long id) { originalId = id; }
     public Long getReplacedBy() { return replacedBy; }
+    public boolean isDeclined() {
+        return status == BookingStatus.CANCELLED && !isWithdrawn() && !isCancelledByStudio() && replacedBy == null;
+    }
+
     public boolean isWithdrawn() { return Boolean.TRUE.equals(withdrawn); }
     public Instant getRemindAt() { return remindAt; }
     public void setRemindAt(Instant time) { remindAt = time; }

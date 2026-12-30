@@ -103,6 +103,11 @@ class AdminPanelTest extends SalonScenario {
         post("visits", Map.of("action", "reject", "id", id, "status", WAITING_CONFIRMATION), 200);
         assertEquals(CANCELLED, mine().getFirst().getStatus());
         assertTrue(sent.getLast().getText().contains("отклонена"));
+        var choices = (org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup)
+                sent.getLast().getReplyMarkup();
+        var labels = choices.getKeyboard().stream().flatMap(Collection::stream).map(b -> b.getText()).toList();
+        assertTrue(labels.contains("17:00"));
+        assertFalse(labels.contains("15:00"));
         post("visits", Map.of("action", "confirm", "id", id, "status", WAITING_CONFIRMATION), 409);
     }
 

@@ -22,6 +22,12 @@ public class Specialist {
         enabled = active;
         weekly = String.join(",", week);
     }
+    public Optional<LocalTime> shiftStart(LocalDate date) {
+        var interval = getWeek().get(date.getDayOfWeek().getValue() - 1);
+        if (!isActive() || interval.equals("-")) return Optional.empty();
+        return Optional.of(LocalTime.parse(interval.substring(0, 5)));
+    }
+
     public boolean works(LocalDateTime start, int minutes) {
         if (!isActive()) return false;
         var interval = getWeek().get(start.getDayOfWeek().getValue() - 1);

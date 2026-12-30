@@ -30,7 +30,10 @@ public class TelegramBot implements LongPollingUpdateConsumer {
     public void consume(List<Update> updates) {
         for (var update : updates) {
             if (!update.hasMessage() && !update.hasCallbackQuery()) continue;
-            int lane = update.hasCallbackQuery() ? 8 : Math.floorMod(update.getMessage().getChatId(), 8);
+            // Customer retry taps and typed replies share one ordered lane.
+            var callback = update.getCallbackQuery();
+            int lane = callback == null ? Math.floorMod(update.getMessage().getChatId(), 8)
+                    : BookingCallbackHandler.isRetry(callback) ? Math.floorMod(callback.getFrom().getId(), 8) : 8;
             capacity.acquireUninterruptibly();
             lanes.get(lane).execute(() -> {
                 try {
