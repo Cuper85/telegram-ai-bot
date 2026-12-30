@@ -311,7 +311,8 @@ class AdminPanelTest extends SalonScenario {
             assertEquals(2, offers.size());
             assertNull(offers.getFirst().sendAt);
             assertEquals(1, sent.stream().filter(m -> m.getText().contains("Освободилось")).count());
-            post("waitlist", Map.of("id", offers.getFirst().id, "sourceId", visit, "action", "take"), 200);
+            post("waitlist", Map.of("id", offers.getFirst().id, "sourceId", visit, "action", "take",
+                    "consent", false, "revision", catalog.settings().getRevision()), 200);
             assertTrue(waitlist.decide(chat.getTelegramId(), offers.getLast().id, visit, "take").contains("неактуально"));
             var rows = requests.findByUserOrderByIdDesc(phone, org.springframework.data.domain.Pageable.unpaged());
             assertEquals(1, rows.size());
