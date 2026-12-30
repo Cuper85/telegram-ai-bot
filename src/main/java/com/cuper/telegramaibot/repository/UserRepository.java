@@ -7,5 +7,9 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<BotUser, Long> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<BotUser> findLockedById(Long id);
+    java.util.List<BotUser> findByCrmConsentTrueAndTelegramIdNotNull();
+
     Optional<BotUser> findByTelegramId(Long telegramId);
 }

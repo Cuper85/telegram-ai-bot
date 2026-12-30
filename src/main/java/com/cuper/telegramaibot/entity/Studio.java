@@ -10,6 +10,32 @@ public class Studio {
     private Integer reminderMinutes;
     public int getReminderMinutes() { return reminderMinutes == null ? 1440 : reminderMinutes; }
     public void setReminderMinutes(int minutes) { reminderMinutes = minutes; }
+    private Integer earnPercent;
+    private Integer spendPercent;
+    private Integer returnDays;
+    private Integer inactiveDays;
+    private Boolean birthdayEnabled;
+    private Boolean reviewEnabled;
+    private Boolean returnEnabled;
+
+    public int earnPercent() { return earnPercent == null ? 5 : earnPercent; }
+    public int spendPercent() { return spendPercent == null ? 30 : spendPercent; }
+    public int returnDays() { return returnDays == null ? 28 : returnDays; }
+    public int inactiveDays() { return inactiveDays == null ? 60 : inactiveDays; }
+    public boolean birthdays() { return Boolean.TRUE.equals(birthdayEnabled); }
+    public boolean reviews() { return Boolean.TRUE.equals(reviewEnabled); }
+    public boolean invites() { return Boolean.TRUE.equals(returnEnabled); }
+
+    public void crm(int earn, int spend, int after, int inactive, boolean birthday, boolean review, boolean invite) {
+        earnPercent = earn;
+        spendPercent = spend;
+        returnDays = after;
+        inactiveDays = inactive;
+        birthdayEnabled = birthday;
+        reviewEnabled = review;
+        returnEnabled = invite;
+    }
+
     private String title = "Luna Nail Studio";
     private boolean assistant = true;
     @Column(length = 500)

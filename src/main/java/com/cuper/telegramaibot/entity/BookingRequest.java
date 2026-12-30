@@ -55,6 +55,28 @@ public class BookingRequest {
     private Integer discountRub;
     private Integer finalPrice;
     private Boolean reminded;
+    // null = no attendance decision, true = visited, false = no-show.
+    private Boolean attended;
+    private Integer rewardRate;
+    private Integer redeemed;
+    private Integer rating;
+    @Column(length = 800) private String feedback;
+
+    public Boolean getAttended() { return attended; }
+    public Integer getRating() { return rating; }
+    public String getFeedback() { return feedback; }
+    public int rewardRate() { return rewardRate == null ? 0 : rewardRate; }
+    public int redeemed() { return redeemed == null ? 0 : redeemed; }
+    public void setRedeemed(int points) { redeemed = points; }
+    public void finishVisit(boolean came, int rate) {
+        attended = came;
+        rewardRate = came ? rate : 0;
+        if (!came) redeemed = 0;
+    }
+    public void review(int stars, String comment) {
+        rating = stars;
+        feedback = comment;
+    }
 
     public long account() { return billingId == null ? id : billingId; }
     public int discount() { return discountRub == null ? 0 : discountRub; }
@@ -62,6 +84,7 @@ public class BookingRequest {
     public void setTerms(int price, int discount) { finalPrice = price; discountRub = discount; }
     public void carryTerms(BookingRequest source) {
         billingId = source.account();
+        redeemed = source.redeemed;
         discountRub = source.discountRub;
         finalPrice = source.finalPrice;
     }

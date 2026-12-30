@@ -15,12 +15,14 @@ public class BookingCallbackHandler {
     private final RebookingService rebooking;
     private final TelegramMessageSender sender;
     private final WaitlistService waitlist;
+    private final CrmService crm;
 
     @Value("${telegram.admin-chat-id}")
     private Long adminChatId;
 
     public BookingCallbackHandler(BookingRequestService bookingRequestService, TelegramClient telegramClient,
-                                  RebookingService rebooking, TelegramMessageSender sender, WaitlistService waitlist) {
+                                  RebookingService rebooking, TelegramMessageSender sender, WaitlistService waitlist, CrmService crm) {
+        this.crm = crm;
         this.waitlist = waitlist;
         this.rebooking = rebooking;
         this.sender = sender;
@@ -29,7 +31,7 @@ public class BookingCallbackHandler {
     }
 
     public static boolean isCustomerAction(CallbackQuery query) {
-        return query.getData() != null && (query.getData().startsWith("retry:") || query.getData().startsWith("wait:")) && query.getFrom() != null;
+        return query.getData() != null && (query.getData().startsWith("retry:") || query.getData().startsWith("rate:") || query.getData().startsWith("wait:")) && query.getFrom() != null;
     }
 
     public void handle(CallbackQuery callbackQuery) {
@@ -37,6 +39,17 @@ public class BookingCallbackHandler {
             Long actor = callbackQuery.getFrom().getId();
             if (callbackQuery.getMessage() == null || !actor.equals(callbackQuery.getMessage().getChatId())) {
                 answerCallback(callbackQuery.getId(), "Откройте личный чат с ботом.", true);
+                return;
+            }
+            if (callbackQuery.getData().startsWith("rate:")) {
+                var parts = callbackQuery.getData().split(":");
+                try {
+                    if (parts.length != 3) throw new IllegalArgumentException();
+                    crm.rate(actor, Long.parseLong(parts[1]), Integer.parseInt(parts[2]), null);
+                    answerCallback(callbackQuery.getId(), "Спасибо за оценку!", false);
+                } catch (IllegalArgumentException ex) {
+                    answerCallback(callbackQuery.getId(), "Оценка уже принята или визит недоступен.", true);
+                }
                 return;
             }
             if (callbackQuery.getData().startsWith("wait:")) {
