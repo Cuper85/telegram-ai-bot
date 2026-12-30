@@ -25,7 +25,6 @@ import static com.cuper.telegramaibot.entity.BookingRequest.BookingStatus.*;
 public class RebookingService {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru"));
     private static final Pattern CHOICE = Pattern.compile("retry:([1-9][0-9]{0,18}):(day|more|(?:[01][0-9]|2[0-3]):[0-5][0-9])");
-    private static final int QUICK_CHOICES = 8;
     private final AppointmentSchedule schedule;
     private final BookingRequestRepository requests;
     private final BookingDraftService drafts;
@@ -86,20 +85,14 @@ public class RebookingService {
         }
         var preview = new BookingDraft();
         copy(source, preview);
-        var slots = schedule.suggestions(preview).stream()
-                .sorted(Comparator.comparing((LocalTime t) -> !t.isAfter(time))
-                        .thenComparing(t -> Duration.between(time, t).abs()))
-                .toList();
+        var slots = schedule.suggestions(preview);
         List<InlineKeyboardRow> rows = new ArrayList<>();
         if (!slots.isEmpty()) {
             text += "\n\nНа " + date + " есть другое время. Какое вам подходит?";
-            for (int i = 0; i < Math.min(slots.size(), QUICK_CHOICES); i++) {
+            for (int i = 0; i < slots.size(); i++) {
                 if (i % 4 == 0) rows.add(new InlineKeyboardRow());
                 String label = slots.get(i).toString();
                 rows.getLast().add(option(source, label, label));
-            }
-            if (slots.size() > QUICK_CHOICES) {
-                rows.add(new InlineKeyboardRow(option(source, "Всё время на " + date, "more")));
             }
         } else {
             text += "\n\nНа эту дату других вариантов нет. Выберите другой день.";

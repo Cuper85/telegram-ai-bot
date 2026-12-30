@@ -70,6 +70,10 @@ class RebookingTest extends SalonScenario {
         click(991, "cancel", first);
         assertTrue(labels().containsAll(List.of("17:00", "18:00", "20:00", "Выбрать другой день")));
         assertFalse(labels().contains("16:00"));
+        var times = labels().subList(0, labels().size() - 1);
+        assertEquals(20, times.size());
+        assertEquals(times.stream().sorted().toList(), times);
+        assertEquals("10:00", times.getFirst());
         assertTrue(drafts.findByUser(user()).isEmpty());
         var offer = button("17:00");
         choose(uid, offer);
@@ -103,7 +107,8 @@ class RebookingTest extends SalonScenario {
         click(991, "cancel", mine().getFirst().getId());
         assertFalse(labels().contains("16:00"));
         assertFalse(labels().contains("17:00"));
-        choose(uid, options().stream().filter(b -> b.getText().startsWith("Всё время")).findFirst().orElseThrow().getCallbackData());
+        choose(uid, button("15:30"));
+        say("Назад");
         assertEquals(TIME, draft().getCurrentStep());
         assertFalse(replyKeys().contains("16:00"));
         assertFalse(replyKeys().contains("17:00"));
