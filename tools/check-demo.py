@@ -89,11 +89,45 @@ def check(page):
     nav("calendar")
     expect(page.locator(".event")).to_have_count(19)
     action("reset")
+    # A paid booking only counts after attendance is explicitly marked.
+    nav("clients")
+    action("client", 1)
+    expect(page.locator(".crmAccount h1")).to_have_text("200")
+    action("visit", 100, "dialog")
+    action("attendance")
+    action("finish")
+    action("client", 1)
+    expect(page.locator(".crmAccount h1")).to_have_text("350")
+    action("profile", 1, "dialog")
+    page.fill('[name="birthday"]', "31.02")
+    page.locator("dialog button[type=submit]").click()
+    expect(page.locator("dialog .error")).to_contain_text("рождения")
+    action("close")
+    action("segment", "lost", ".crmFilters")
+    expect(page.locator(".personRow[data-id]")).to_have_count(12)
+    action("crmSettings", within=".crmNav")
+    page.fill('[name="inactive"]', "120")
+    submit()
+    expect(page.locator(".personRow[data-id]")).to_have_count(0)
+    action("crmTab", "auto")
+    action("simulate")
+    expect(page.locator("main")).to_contain_text("День рождения")
+    page.locator('[data-act="messagePreview"]').filter(has_text="Запрос отзыва").first.click()
+    page.locator('[name="score"][value="5"]').check()
+    page.fill('[name="comment"]', "Пример <b>отзыва</b>")
+    submit()
+    action("crmTab", "reviews")
+    expect(page.locator("main")).to_contain_text("Пример <b>отзыва</b>")
+    action("reset")
     for width in (320, 390, 768, 1140, 1440):
         page.set_viewport_size({"width": width, "height": 844})
         for view in ("ai", "clients", "inbox", "queue", "team", "service", "chart", "calendar"):
             nav(view)
             assert page.evaluate("document.body.scrollWidth <= innerWidth"), (view, width)
+            if view == "clients":
+                for tab in ("reviews", "auto", "base"):
+                    action("crmTab", tab, ".crmNav")
+                    assert page.evaluate("document.body.scrollWidth <= innerWidth"), (tab, width)
 
 
 if __name__ == "__main__":

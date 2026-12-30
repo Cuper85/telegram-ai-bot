@@ -5,12 +5,14 @@ const font = 'data:font/woff2;base64,' + file('ui.woff2').toString('base64');
 const logo = 'data:image/svg+xml;base64,' + file('mark.svg').toString('base64');
 const css = file('ui.css').toString().replace('ui.woff2', font);
 const data = readFileSync(new URL('demo.js', import.meta.url), 'utf8');
+const start = process.argv.includes('--clients') ? 'window.lunaDemo.startClients = true;\n' : '';
 const app = file('app.js').toString();
 const page = file('index.html')
   .toString()
   .replace('<link rel="stylesheet" href="ui.css">', () => '<style>' + css + '</style>')
   .replace('<script src="work.js"></script>', () => '<script>' + file('work.js') + '</script>')
-  .replace('<script src="app.js"></script>', () => '<script>' + data + '\n' + app + '</script>')
+  .replace('<script src="crm.js"></script>', () => '<script>' + file('crm.js') + '</script>')
+  .replace('<script src="app.js"></script>', () => '<script>' + data + '\n' + start + app + '</script>')
   .replaceAll('mark.svg', logo)
   .replace(
     '</head>',

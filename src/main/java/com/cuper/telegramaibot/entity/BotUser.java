@@ -15,6 +15,7 @@ import java.util.List;
 
 
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "users")
 public class BotUser {
 
@@ -24,6 +25,22 @@ public class BotUser {
 
     @Column(unique = true, updatable = false)
     private Long telegramId;
+
+    @Column(length = 5) private String birthday;
+    private Boolean crmConsent;
+    private Long crmVersion;
+    private java.time.Instant consentAt;
+
+    public boolean hasConsent() { return Boolean.TRUE.equals(crmConsent); }
+    public long crmVersion() { return crmVersion == null ? 0 : crmVersion; }
+    public String birthday() { return birthday; }
+    public java.time.Instant consentAt() { return consentAt; }
+    public void preferences(String day, boolean consent, java.time.Instant now) {
+        birthday = day;
+        if (consent != hasConsent()) consentAt = now;
+        crmConsent = consent;
+        crmVersion = crmVersion() + 1;
+    }
 
     private String profileName;
     private String contactPhone;

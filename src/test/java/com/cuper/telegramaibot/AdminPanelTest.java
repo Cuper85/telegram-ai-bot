@@ -10,6 +10,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.cuper.telegramaibot.service.CrmService;
+import com.cuper.telegramaibot.service.CrmMessages;
+import com.cuper.telegramaibot.service.TelegramMessageSender;
+import com.cuper.telegramaibot.entity.BookingRequest;
+import java.time.*;
 import java.net.*;
 import java.net.http.*;
 import java.util.*;
@@ -370,4 +375,155 @@ class AdminPanelTest extends SalonScenario {
         }
     }
 
+    @Autowired CrmService crm;
+    @Autowired CrmDeliveryRepository deliveries;
+    @Autowired TelegramMessageSender sender;
+    @Autowired org.springframework.transaction.PlatformTransactionManager manager;
+
+    private BookingRequest historical(int days) {
+        var v = new BookingRequest(user(), "Тест", PHONE, "Маникюр без покрытия",
+                LocalDate.now(ZoneId.of("Europe/Moscow")).minusDays(days), LocalTime.of(11,0));
+        v.setStatus(CONFIRMED);
+        v.setSpecialist("Анна");
+        v.quote(offerings.findByName(v.getService()).orElseThrow());
+        return requests.save(v);
+    }
+
+    private void charge(long id, int amount, int points, int expected) throws Exception {
+        var paid = payments.findByAccountOrderById(id);
+        var body = Map.of("id",id, "price",1200, "discount",0, "oldPrice",1200, "oldDiscount",0,
+                "lastPayment",paid.isEmpty() ? 0L : paid.getLast().id, "method","CASH", "redeemed",points,
+                "oldRedeemed",requests.findById(id).orElseThrow().redeemed(), "amount",amount);
+        post("payments",body,expected);
+    }
+
+    @Test void pointsAreNetOfRefundsAndRestrictedByAccountAndVisit() throws Exception {
+        login();
+        say("/start");
+        var first = historical(3);
+        var second = historical(1);
+        try {
+            charge(first.getId(), 1200, 0, 200);
+            assertEquals(0, crm.balance(user(), null));
+            var finish = Map.of("id",first.getId(), "attended",true);
+            post("attendance",finish,200);
+            post("attendance",finish,409);
+            assertEquals(60, crm.balance(user(), null));
+            charge(first.getId(), -200, 0, 200);
+            assertEquals(50, crm.balance(user(), null));
+            charge(first.getId(), 0, 50, 409);
+            charge(second.getId(), 0, 51, 409);
+            charge(second.getId(), 1150, 50, 200);
+            assertEquals(0, crm.balance(user(), null));
+            post("attendance",Map.of("id",second.getId(),"attended",false),409);
+            post("attendance",Map.of("id",second.getId(),"attended",true),200);
+            say("/bonus");
+            assertTrue(sent.getLast().getText().contains("57"));
+            assertEquals(57, crm.balance(user(), null));
+            charge(first.getId(), -1000, 0, 200);
+            assertEquals(7, crm.balance(user(), null));
+        } finally {
+            payments.deleteAll(payments.findByAccountIn(List.of(first.getId(),second.getId())));
+        }
+    }
+
+    @Test void feedbackBelongsToAnAttendedVisitAndNeverGoesToAi() throws Exception {
+        login();
+        say("/start");
+        long future = create(user().getId(),"14:00");
+        post("attendance", Map.of("id",future,"attended",true),409);
+        long missed = historical(5).getId();
+        post("attendance", Map.of("id",missed,"attended",false),200);
+        post("reviews", Map.of("id",missed,"score",4),409);
+        long past = historical(2).getId();
+        post("attendance", Map.of("id",past,"attended",true),200);
+        assertThrows(IllegalArgumentException.class, () -> crm.rate(uid + 1,past,1,""));
+        say("/review " + past + " 7");
+        assertNull(requests.findById(past).orElseThrow().getRating());
+        var cb = new org.telegram.telegrambots.meta.api.objects.CallbackQuery();
+        cb.setFrom(new org.telegram.telegrambots.meta.api.objects.User(uid,"Тест",false));
+        cb.setMessage(input("",uid).getMessage());
+        cb.setId("rating");
+        cb.setData("rate:" + past + ":5");
+        var update = new org.telegram.telegrambots.meta.api.objects.Update();
+        update.setUpdateId(++updateId);
+        update.setCallbackQuery(cb);
+        bot.consume(update);
+        assertEquals(5,requests.findById(past).orElseThrow().getRating());
+        say("/review " + past + " 5 Всё отлично!", "/review " + past + " 1 Изменение");
+        assertEquals("Всё отлично!",requests.findById(past).orElseThrow().getFeedback());
+        assertTrue(call("/api/state",null).body().contains("Всё отлично!"));
+        org.mockito.Mockito.verifyNoInteractions(ai);
+    }
+
+    private CrmMessages worker(int hour) {
+        var zone = ZoneId.of("Europe/Moscow");
+        Clock clock = Clock.fixed(LocalDate.now(zone).atTime(hour,0).atZone(zone).toInstant(), zone);
+        return new CrmMessages(deliveries, users, requests, catalog, sender, clock, manager);
+    }
+
+    @Test void optInQuietHoursBirthdayReviewAndOptOut() throws Exception {
+        login();
+        say("/start");
+        var initial = catalog.settings();
+        var id = user().getId();
+        long visit = historical(1).getId();
+        try {
+            post("crm",Map.of("earn",5,"spend",30,"after",28,"inactive",60,"birthday",true,
+                    "review",true,"invite",true,"revision",initial.getRevision()),200);
+            post("attendance",Map.of("id",visit,"attended",true),200);
+            sent.clear();
+            worker(12).poll();
+            assertTrue(sent.isEmpty());
+            var p = new HashMap<String,Object>(Map.of("id",id,"name","Тест","phone",PHONE,
+                    "birthday","02-30","consent",true,"crmVersion",0,"revision",initial.getRevision()+1));
+            post("clients",p,409);
+            p.put("birthday",LocalDate.now(ZoneId.of("Europe/Moscow")).toString().substring(5));
+            post("clients",p,200);
+            worker(9).poll();
+            assertTrue(sent.isEmpty());
+            for (int n=0;n<4;n++) worker(12).poll();
+            assertEquals(2,sent.size());
+            assertTrue(sent.getFirst().getText().contains("рождения"));
+            assertTrue(sent.getLast().getText().contains("/review " + visit));
+            assertNotNull(sent.getLast().getReplyMarkup());
+            say("/stopcrm");
+            assertFalse(user().hasConsent());
+            p.put("revision",initial.getRevision()+2);
+            p.put("crmVersion",1);
+            post("clients",p,409);
+        } finally {
+            deliveries.deleteAll(deliveries.findAll().stream().filter(d -> d.clientId.equals(id)).toList());
+            studios.save(initial);
+        }
+    }
+
+    @Test void inviteWaitsUntilThereIsNoFutureBookingAndOnlyRunsOnce() throws Exception {
+        login();
+        say("/start");
+        var initial = catalog.settings();
+        var client = user();
+        try {
+            long past = historical(64).getId();
+            crm.finish(past,true);
+            client.preferences(null,true,Instant.now());
+            users.save(client);
+            post("crm",Map.of("earn",5,"spend",30,"after",28,"inactive",60,"birthday",false,
+                    "review",false,"invite",true,"revision",initial.getRevision()),200);
+            long next = create(client.getId(),"17:00");
+            sent.clear();
+            worker(15).poll();
+            assertTrue(sent.isEmpty());
+            post("visits",Map.of("id",next,"action","cancel","status",CONFIRMED),200);
+            sent.clear();
+            worker(15).poll();
+            worker(15).poll();
+            assertEquals(1, sent.size());
+            assertTrue(sent.getFirst().getText().contains("/book"));
+        } finally {
+            say("/stopcrm");
+            deliveries.deleteAll(deliveries.findAll().stream().filter(d -> d.clientId.equals(client.getId())).toList());
+            studios.save(initial);
+        }
+    }
 }

@@ -22,6 +22,7 @@ import java.util.Set;
 @Service
 public class DialogRouter {
     private final StudioCatalog catalog;
+    private final CrmService crm;
     public record Reply(BotUser user, String text, ReplyKeyboardMarkup keyboard) {}
     private static final Set<String> INTENTS = Set.of("записаться", "хочу записаться", "запишите меня",
             "давайте запишемся", "оформить запись", "хочу оформить запись", "можно записаться", "/book");
@@ -50,7 +51,8 @@ public class DialogRouter {
                         BookingRequestService requests, ChatMessageService history, CommandHandler commands,
                         ProcessedUpdateRepository seen, EntityManager entities, Clock clock,
                         MainKeyboard keyboard, VisitManager visits,
-                        @Value("${telegram.admin-chat-id}") long admin, StudioCatalog catalog) {
+                        @Value("${telegram.admin-chat-id}") long admin, StudioCatalog catalog, CrmService crm) {
+        this.crm = crm;
         this.catalog = catalog;
         if (admin <= 0) throw new IllegalArgumentException("Use a private administrator chat");
         this.users = users;
@@ -89,7 +91,24 @@ public class DialogRouter {
         Reply management = visits.handle(user, action, draft);
         if (management != null) return management;
         String reply;
-        if (action.equals("/cancel") || action.equals("отменить")) {
+        if (action.equals("/stopcrm")) {
+            user.preferences(user.birthday(), false, clock.instant());
+            reply = "Приглашения, поздравления и запросы отзывов отключены. Уведомления о записи остаются.";
+        } else if (action.equals("/bonus")) {
+            reply = "Баланс бонусов: " + crm.balance(user, null) + ". Один бонус равен одному рублю."
+                    + " Можно списать до " + catalog.settings().spendPercent() + "% суммы после скидки.";
+        } else if (action.equals("/review") || action.startsWith("/review ")) {
+            var parts = text.split("\\s+", 4);
+            try {
+                if (parts.length < 3) throw new NumberFormatException();
+                crm.rate(from.getId(), Long.parseLong(parts[1]), Integer.parseInt(parts[2]), parts.length == 4 ? parts[3] : null);
+                reply = "Спасибо за отзыв!";
+            } catch (NumberFormatException ex) {
+                reply = "Формат: /review номер_визита оценка текст. Пример: /review 12 5 Всё понравилось";
+            } catch (IllegalArgumentException ex) {
+                reply = ex.getMessage();
+            }
+        } else if (action.equals("/cancel") || action.equals("отменить")) {
             if (draft != null) drafts.deleteByUser(user);
             reply = draft == null ? "Сейчас нет открытой анкеты." : "Заполнение отменено. Черновик удалён.";
         } else if (bookingIntent(action)) {
@@ -103,6 +122,7 @@ public class DialogRouter {
             reply = requests.agenda(action);
         } else if (commands.isCommand(message.getText())) {
             reply = commands.handle(update);
+            if (action.equals("/help")) reply += "\n/bonus — баланс бонусов\n/review — оставить отзыв\n/stopcrm — отключить сообщения студии";
             if (from.getId() == admin && (action.equals("/help") || action.equals("/start"))) {
                 reply += "\n\nАдминистратор\n/pending — заявки\n/today — сегодня\n/tomorrow — завтра"
                         + "\n/schedule ДД.ММ.ГГГГ — расписание на дату";

@@ -17,6 +17,9 @@
   };
   const modes = { day: 'День', week: 'Неделя', month: 'Месяц' };
   const icons = {
+    tune: 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4h4v4H8zM14 10h4v4h-4zM6 16h4v4H6z',
+    reward: 'M12 3L3 8v8l9 5 9-5V8ZM3 8l9 5 9-5m-9 5v8M8 5l9 5',
+    star: 'M12 2l3 6.2L22 9l-5 5 1.3 7L12 17.6 5.7 21 7 14 2 9l7-.8Z',
     queue: 'M4 4h16M4 20h16M6 4v3l5 5-5 5v3M18 4v3l-5 5 5 5v3',
     calendar: 'M6 5H4Q2 5 2 7V19Q2 21 4 21H20Q22 21 22 19V7Q22 5 20 5H18M8 5H16M7 3V7M17 3V7M2 10H22M7 15h2m4 0h2',
     inbox: 'M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5',
@@ -91,10 +94,13 @@
   const avatar = (name, i = 0) => `<span class="avatar c${i % 5}">${esc(initials(name))}</span>`;
   const empty = (text) => `<p class="empty">${esc(text)}</p>`;
   const pending = () => db.visits.filter(waiting).sort(order);
+  let people,
+    crmTab = 'base',
+    segment = 'all';
   let db,
     token,
     day,
-    page = 'calendar',
+    page = demo?.startClients ? 'clients' : 'calendar',
     mode = 'day',
     filter = '',
     query = '',
@@ -132,6 +138,7 @@
       const next = demo ? demo.get() : await (await request('/api/state')).json();
       if (serial !== generation || (quiet && (dialog.open || saving || page === 'ai'))) return;
       db = next;
+      people = clientMetrics(db);
       day ||= db.today;
       render();
     } catch (e) {
@@ -168,7 +175,7 @@
   const ledger = (v) => db.payments.filter((p) => p.account === account(v));
   const sum = (items, fn) => items.reduce((s, i) => s + fn(i), 0);
   const paid = (v) => sum(ledger(v), (p) => p.amount);
-  const due = (v) => (v.finalPrice ?? v.price ?? 0) - (v.discount || 0);
+  const due = (v) => (v.finalPrice ?? v.price ?? 0) - (v.discount || 0) - (v.redeemed || 0);
   const customer = (id) => db.clients.find((c) => c.id == id);
   const shortDate = (d) => fmt(d, { day: 'numeric', month: 'short', year: 'numeric' });
   const line = (label, v) => `<div>${esc(label)}<strong>${esc(v)}</strong></div>`;
@@ -182,6 +189,8 @@
       `<form class="stack" data-form="clients" data-id="${id}">
       ${field('Имя и фамилия', 'name', c.name, 'text', 'maxlength="100"')}
       <label>Телефон<input type="tel" name="phone" value="${esc(c.phone)}" placeholder="+7 900 000-00-00" maxlength="30" ${c.telegram ? '' : 'required'}></label>
+      <label>День рождения · без года<input type="text" name="birthday" placeholder="ДД.ММ" inputmode="text" pattern="[0-9]{2}[.][0-9]{2}" maxlength="5" value="${esc(birthdayText(c))}"></label>
+      ${c.telegram ? check('Клиент согласился получать приглашения, поздравления и запросы отзывов в Telegram', 'consent', c.consent) : ''}
       ${area('Предпочтения', 'preferences', c.preferences, 1000)}
       ${area('Заметки администратора', 'notes', c.notes, 2000)}
       <p>${c.telegram ? 'Контакт связан с Telegram.' : 'Связь по телефону. Бот не будет отправлять сообщения.'} Заметки и предпочтения видны только в панели.</p>
@@ -274,6 +283,8 @@
       <div><h3>${esc(v.name)}</h3><small>${esc(v.service)} · ${shortDate(v.date)}</small></div>
       <div class="pair">${field('Стоимость, ₽', 'price', v.finalPrice ?? v.price, 'number', `min="${v.price || 1}" max="10000000" ${editable && !cancelled ? '' : 'readonly'}`)}
       ${field('Скидка, ₽', 'discount', v.discount || 0, 'number', cancelled ? 'readonly' : 'min="0"')}</div>
+      ${field('Списать бонусы · 1 бонус = 1 ₽', 'redeemed', v.redeemed || 0, 'number', cancelled ? 'readonly' : 'min="0"')}
+      <small id="allowance"></small>
       <div class="summary" id="balance"></div>
       ${select('Операция', 'operation', (!cancelled ? op('charge', 'Принять оплату', total > received) + op('terms', 'Только изменить стоимость или скидку', false) : '') + (received ? op('refund', 'Оформить возврат', cancelled) : ''))}
       <div id="paymentFields" class="pair">${field('Сумма, ₽', 'amount', 1, 'number', 'min="1"')}
@@ -301,7 +312,14 @@
     const f = dialog.querySelector('form'),
       el = f.elements;
     function recalc() {
-      const balance = +el.price.value - +el.discount.value - received;
+      const available =
+        people.get(v.clientId).points + (v.redeemed || 0) - Math.floor((received * (v.rewardRate || 0)) / 100);
+      const subtotal = +el.price.value - +el.discount.value;
+      const limit = Math.max(v.redeemed || 0, Math.min(available, Math.floor((subtotal * db.crm.spend) / 100)));
+      el.redeemed.max = limit;
+      $('#allowance').textContent =
+        'Доступно к списанию · ' + limit + ' бонусов. Лимит ' + db.crm.spend + '% после скидки.';
+      const balance = subtotal - +el.redeemed.value - received;
       $('#balance').innerHTML =
         line('Получено', rub(received)) + line(balance < 0 ? 'К возврату' : 'Остаток', rub(Math.abs(balance)));
       const off = el.operation.value === 'terms';
@@ -309,7 +327,7 @@
       el.amount.disabled = el.method.disabled = off;
       el.amount.value = el.operation.value === 'refund' ? received : Math.max(balance, 0);
     }
-    el.price.oninput = el.discount.oninput = el.operation.onchange = recalc;
+    el.redeemed.oninput = el.price.oninput = el.discount.oninput = el.operation.onchange = recalc;
     if (!cancelled && total === received && v.price) el.operation.value = 'terms';
     recalc();
   }
@@ -321,6 +339,7 @@
     const income = sum(tx, (p) => Math.max(0, p.amount)),
       refunds = sum(tx, (p) => Math.max(0, -p.amount));
     const discounts = sum(data.rows, (v) => v.discount || 0);
+    const redeemed = sum(data.rows, (v) => v.redeemed || 0);
     const outstanding = sum(data.rows, (v) => Math.max(0, due(v) - paid(v)));
     const trend = list.map((d) => ({
       d,
@@ -333,7 +352,7 @@
     const count = new Set(tx.filter((p) => p.amount > 0).map((p) => p.account)).size;
     return `<section class="finance stack"><div class="moneyTop">
       <div><small>Фактическая выручка</small><h1>${rub(income - refunds)}</h1><small>Поступления за вычетом возвратов</small></div>
-      <div><small>Скидки по визитам</small><h2>${rub(discounts)}</h2></div>
+      <div><small>Скидки по визитам</small><h2>${rub(discounts)}</h2><small>Списано бонусов · ${redeemed}</small></div>
       <div><small>Остаток к оплате</small><h2>${rub(outstanding)}</h2></div>
       <div><small>Возвраты</small><h2>${rub(refunds)}</h2></div></div>
       <div class="panel stack"><div class="row"><h3 class="grow">Поступления · ${rub(income)}</h3><small>На оплаченный визит · ${count ? rub(Math.round(income / count)) : '—'}</small></div>
@@ -493,7 +512,7 @@
   function dataFor(list) {
     const dates = new Set(list);
     const visits = db.visits.filter((v) => dates.has(v.date) && (!filter || v.staff === filter));
-    const rows = visits.filter(confirmed);
+    const rows = visits.filter((v) => confirmed(v) && v.attended !== false);
     const people = db.staff.filter((p) =>
       filter ? p.name === filter : p.active || visits.some((v) => live(v) && v.staff === p.name),
     );
@@ -684,6 +703,8 @@
     );
   }
   function status(v) {
+    if (v.attended === true) return 'Состоялся';
+    if (v.attended === false) return 'Неявка';
     return waiting(v)
       ? v.originalId
         ? 'Запрос переноса'
@@ -706,29 +727,222 @@
       v.id,
     );
   }
+  const birthdayText = (c) => c.birthday?.split('-').reverse().join('.') || '';
+  const segmentNames = {
+    all: 'Все',
+    regular: 'Постоянные',
+    recent: '1–2 визита',
+    new: 'Без визитов',
+    lost: 'Давно не были',
+    birthday: 'День рождения',
+  };
+  const tags = {
+    regular: ['Постоянный', 2],
+    recent: ['1–2 визита', 0],
+    new: ['Без визитов', 1],
+    lost: ['Давно не был', 4],
+  };
+  const segmentTag = (p) => `<span class="tag c${tags[p.segment][1]}">${tags[p.segment][0]}</span>`;
+  const campaigns = { REVIEW: 'Запрос отзыва', RETURN: 'Повторный визит', BIRTHDAY: 'День рождения' };
+  const reviews = () => db.visits.filter((v) => v.rating).sort((a, b) => order(b, a));
+  const averageRating = (rows) =>
+    rows.length ? (sum(rows, (v) => v.rating) / rows.length).toFixed(1).replace('.', ',') : '—';
+  const stars = (v) =>
+    `<span class="rating" aria-label="Оценка ${v.rating} из 5">${'★'.repeat(v.rating)}<span>${'★'.repeat(5 - v.rating)}</span></span>`;
+  function visitCrm(v) {
+    if (!confirmed(v) || v.date + end(v) > db.today + db.now) return '';
+    if (v.attended == null)
+      return `<div class="notice stack"><div><h3>Как прошёл визит?</h3><small>После отметки посещения начислим ${db.crm.earn}% бонусами с суммы оплаты.</small></div><div class="pair">${btn('attendance', 'Визит состоялся', 'primary', v.id)}${btn('missed', 'Неявка', 'soft', v.id)}</div></div>`;
+    if (!v.attended) return '';
+    return (
+      `<div class="row">${icon('reward')}<span class="grow">Начислено бонусов</span><strong>+${Math.floor((paid(v) * v.rewardRate) / 100)}</strong></div>` +
+      (v.rating
+        ? `<div class="notice">${stars(v)}<p>${esc(v.feedback)}</p></div>`
+        : btn('review', 'Внести отзыв клиента', 'soft', v.id))
+    );
+  }
+
+  const scorePicker = () =>
+    `<div class="scorePicker">${[1, 2, 3, 4, 5].map((n) => `<label><input required type="radio" name="score" value="${n}"><span>${n} ★</span></label>`).join('')}</div>`;
+  function reviewForm(id) {
+    const v = visitById(id);
+    openSheet(
+      'Отзыв о визите',
+      `<form class="stack" data-id="${v.id}" data-form="reviews">
+      <div><h3>${esc(v.name)}</h3><small>${esc(v.service)} · ${fmt(v.date)}</small></div>
+      <p>Внесите оценку со слов клиента. Для одного визита можно сохранить один отзыв.</p>
+      ${scorePicker()}
+      ${area('Комментарий', 'comment', '', 800)}${submit('Сохранить отзыв')}</form>`,
+    );
+  }
+  function crmSettings() {
+    const s = db.crm;
+    openSheet(
+      'Настройки клиентской базы',
+      `<form class="stack" data-form="crm">
+      <h3>Программа лояльности</h3><div class="pair">
+      ${field('Начисление, %', 'earn', s.earn, 'number', 'min="0" max="100"')}
+      ${field('Лимит списания, %', 'spend', s.spend, 'number', 'min="0" max="100"')}</div>
+      <p>Один бонус равен одному рублю. Начисление фиксируется при отметке визита и пересчитывается при возврате. Лимит применяется к сумме после скидки.</p>
+      <h3>Интервалы в днях</h3><div class="pair">${field('До приглашения', 'after', s.after, 'number', 'min="1" max="730"')}${field('До «Давно не были»', 'inactive', s.inactive, 'number', 'min="1" max="730"')}</div>
+      <h3>Сообщения в Telegram</h3>
+      ${check('Запрашивать оценку после визита', 'review', s.review)}
+      ${check('Приглашать на повторный визит', 'invite', s.invite)}
+      ${check('Поздравлять с днём рождения', 'birthday', s.birthday)}
+      <p>${demo ? 'Демонстрация без отправки сообщений.' : 'Сообщения будут отправляться с 10:00 до 20:00 по времени студии только с согласия клиента. Отписка через /stopcrm.'}</p>${submit('Сохранить настройки')}</form>`,
+    );
+  }
+
+  function crmPage() {
+    const all = [...people.values()],
+      scores = reviews(),
+      count = (key) => all.filter((p) => matches(p, key)).length;
+    const tabs = { base: 'Клиенты', reviews: 'Отзывы', auto: 'Автоматизация' };
+    const banner = `<div class="crmNav"><div class="seg">${Object.entries(tabs)
+      .map(([key, label]) => btn('crmTab', label, key === crmTab ? 'active' : '', key))
+      .join('')}</div>
+    ${btn('crmSettings', icon('tune', 17) + 'Настройки', 'soft')}</div>`;
+    if (crmTab === 'reviews') return banner + reviewList(scores);
+    if (crmTab === 'auto') return banner + automation(all);
+    const cards = [
+      ['clients', 'Всего клиентов', all.length, 'all', 'Вся база'],
+      ['reward', 'Постоянные', count('regular'), 'regular', 'От трёх визитов'],
+      ['clock', 'Давно не были', count('lost'), 'lost', 'От ' + db.crm.inactive + ' дней без визита'],
+      ['star', 'Средняя оценка', averageRating(scores), 'reviews', 'Отзывов · ' + scores.length],
+    ];
+    return (
+      banner +
+      `<div class="crmStats">${cards.map(([ico, label, value, key, hint], i) => btn(key === 'reviews' ? 'crmTab' : 'segment', `<div class="row">${icon(ico, 18)}${label}</div><strong>${value}</strong><small>${hint}</small>`, 'panel crmMetric c' + [0, 2, 4, 1][i], key)).join('')}</div>
+    <div class="crmTools"><div class="search">${icon('search')}<input type="search" id="search" aria-label="Найти клиента" placeholder="Поиск по имени или телефону" value="${esc(query)}"></div>
+      <div class="crmFilters">${Object.entries(segmentNames)
+        .map(([key, label]) =>
+          btn(
+            'segment',
+            label + (key === 'birthday' ? ` · ${count(key)}` : ''),
+            segment === key ? 'chosen' : '',
+            key,
+          ),
+        )
+        .join('')}</div>
+    </div>
+    <div class="panel crmTable">
+      <div class="personRow captions"><div>Клиент</div><div>Сегмент</div><div>Визиты</div><div>Оплачено</div><div>Бонусы</div><span></span></div>
+      <div id="clients">${clients()}</div>
+    </div>`
+    );
+  }
+  function matches(p, key) {
+    return key === 'all' || p.segment === key || (key === 'birthday' && p.birthday);
+  }
   function clients() {
-    const list = db.clients.filter((c) =>
-      [c.name, c.phone, String(c.phone).replace(/\D/g, '')]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+    const list = [...people.values()].filter(
+      (p) =>
+        matches(p, segment) &&
+        [p.c.name, p.c.phone, String(p.c.phone).replace(/\D/g, '')]
+          .join(' ')
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
     );
     return (
       list
-        .map((c, i) => {
-          const rows = db.visits.filter((v) => v.clientId === c.id && confirmed(v)).sort(order);
-          const next = rows.find(future);
+        .map((p) => {
+          const c = p.c;
           return btn(
             'client',
-            `${avatar(c.name, i)}<div class="grow"><strong>${esc(c.name)}</strong><small>${esc(c.phone || 'Телефон не указан')}</small></div>
-      <div class="secondary">${next ? fmt(next.date) + ' · ' + next.time : '—'}<small>Ближайший визит</small></div>
-      <div>${rows.length}<small>Визиты</small></div>${icon('next', 16)}`,
-            'listRow',
+            `<div class="row">${avatar(c.name, c.id - 1)}<div class="grow"><strong>${esc(c.name)}${p.birthday ? ' · 🎂' : ''}</strong><small>${esc(c.phone || 'Телефон не указан')}</small></div></div>
+        <div>${segmentTag(p)}</div>
+        <div>${p.count}<small>${p.last ? shortDate(p.last) : 'Нет посещений'}</small></div>
+        <div>${rub(p.total)}<small>${p.count ? 'Средний чек · ' + rub(p.average) : 'Нет оплат за визиты'}</small></div>
+        <div class="pointValue">${icon('reward', 16)}${p.points.toLocaleString('ru')}</div>${icon('next', 16)}`,
+            'personRow',
             c.id,
           );
         })
-        .join('') || empty(query ? 'Клиенты не найдены' : 'Здесь появятся клиенты, которые напишут боту.')
+        .join('') || empty('По выбранным условиям клиентов нет.')
     );
+  }
+  function reviewList(rows) {
+    return `<div class="stack"><div class="notice reviewHeader"><div><small>Средняя оценка</small><h1>${averageRating(rows)} / 5</h1><small>Всего отзывов · ${rows.length}</small></div>
+      <div>${[5, 4, 3, 2, 1]
+        .map((n) => {
+          const count = rows.filter((v) => v.rating === n).length;
+          return `<div class="row distribution">${n} ★<div class="grow"><div style="width:${(count * 100) / (rows.length || 1)}%"></div></div>${count}</div>`;
+        })
+        .join('')}</div></div>
+      <div class="panel list">${rows.map((v) => btn('visit', `<div class="grow"><strong>${esc(v.name)}</strong><small>${shortDate(v.date)} · ${esc(v.service)} · ${esc(v.staff)}</small>${v.feedback ? `<p>${esc(v.feedback)}</p>` : ''}</div>${stars(v)}${icon('next', 16)}`, 'listRow', v.id)).join('') || empty('После посещения клиент сможет оценить визит в Telegram. Отзыв по телефону можно внести в записи.')}</div></div>`;
+  }
+  function messagePreview(index) {
+    const msg = db.deliveries[index],
+      c = customer(msg.clientId),
+      v = visitById(msg.visitId);
+    const title = esc(db.settings.title);
+    const body =
+      msg.kind === 'BIRTHDAY'
+        ? `С днём рождения! 🌙 Команда «${title}» желает вам радости и времени для себя.`
+        : msg.kind === 'RETURN'
+          ? `Будем рады снова видеть вас в «${title}»! Выбрать удобную дату и мастера можно через /book.`
+          : `Как прошёл визит в «${title}»?<br>${esc(v.service)} · ${shortDate(v.date)}<br>Оцените от 1 до 5.`;
+    openSheet(
+      campaigns[msg.kind],
+      `<div class="stack"><div class="row">${avatar(c.name, c.id - 1)}<div><h3>${esc(c.name)}</h3><small>Демо · сообщение в Telegram</small></div></div>
+    <div class="notice"><h3>${title}</h3>${body}<small>Отключить сообщения — /stopcrm</small></div>
+    ${
+      msg.kind === 'REVIEW'
+        ? v.rating
+          ? stars(v)
+          : `<form data-id="${v.id}" data-form="reviews" class="stack">
+       ${scorePicker()}${area('Комментарий от лица клиента', 'comment', '', 800)}${submit('Оставить тестовый отзыв')}</form>`
+        : ''
+    }
+    ${btn('client', 'Перейти в карточку клиента', 'soft', c.id)}</div>`,
+    );
+  }
+  function automation(all) {
+    const s = db.crm;
+    const rules = [
+      ['review', 'star', 'Запрос отзыва', 'В течение 48 часов после окончания визита, когда посещение отмечено.'],
+      [
+        'invite',
+        'refresh',
+        'Повторный визит',
+        `Через ${s.after} дн. после последнего посещения, если нет новой записи или заявки.`,
+      ],
+      [
+        'birthday',
+        'reward',
+        'День рождения',
+        'Ежегодно в день рождения. Для 29 февраля в обычный год — 28 февраля.',
+      ],
+    ];
+    return `<div class="stack">
+      <div class="notice row"><div class="grow"><h3>Сообщения в Telegram</h3><small>Согласие дали ${all.filter((p) => p.c.consent && p.c.telegram).length} из ${all.length} клиентов. Отправка с 10:00 до 20:00 по времени студии. ${demo ? 'Демо работает без отправки сообщений.' : 'Отключить сообщения можно командой /stopcrm.'}</small></div></div>
+      <div class="crmRules">${rules.map(([key, ico, title, text]) => btn('crmSettings', `<div class="row">${icon(ico)}<span class="tag ${s[key] ? 'c2' : 'neutral'}">${s[key] ? 'Включено' : 'Выключено'}</span></div><h3>${title}</h3><p>${text}</p>`, 'panel stack')).join('')}</div>
+      <div class="row crmLog"><h3 class="grow">${demo ? 'Примеры сообщений' : 'Журнал сообщений'}</h3>${demo ? btn('simulate', 'Запустить симуляцию', 'primary') : ''}</div>
+      <div class="panel list">${
+        db.deliveries
+          .map((d, i) => {
+            const c = customer(d.clientId);
+            const when = d.sentAt
+              ? new Date(d.sentAt).toLocaleString('ru', {
+                  timeZone: db.zone,
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })
+              : '';
+            return btn(
+              demo ? 'messagePreview' : 'client',
+              `<div class="grow"><strong>${esc(c?.name)}</strong><small>${campaigns[d.kind]} · ${when || 'Попыток · ' + d.attempts}</small></div><span class="tag ${d.sentAt ? 'c2' : 'c4'}">${d.sentAt ? (demo ? 'Демо' : 'Отправлено') : d.attempts >= 3 ? 'Ошибка' : 'Не доставлено'}</span>${icon('next', 16)}`,
+              'listRow',
+              demo ? i : d.clientId,
+            );
+          })
+          .join('') ||
+        empty(
+          demo
+            ? 'Запусти симуляцию, чтобы увидеть, кому бот предложит повторный визит или отправит поздравление.'
+            : 'Здесь появятся последние 100 сообщений.',
+        )
+      }</div></div>`;
   }
   function team() {
     return `<div class="cards">${db.staff
@@ -795,8 +1009,7 @@
       ai,
       inbox: () =>
         `<div class="panel list">${pending().map(visitRow).join('') || empty('Все заявки обработаны')}</div>`,
-      clients: () =>
-        `<div class="search">${icon('search')}<input type="search" id="search" aria-label="Найти клиента" placeholder="Поиск по имени или телефону" value="${esc(query)}"></div><div class="panel list" id="clients">${clients()}</div>`,
+      clients: crmPage,
     };
     $('#body').innerHTML = pages[page]();
     if ($('.board')) $('.board').scrollLeft = scroll;
@@ -826,6 +1039,7 @@
       ['Услуга', v.service],
       ['Длительность', v.minutes + ' мин'],
       ['Стоимость', quote(v)],
+      ...(v.redeemed ? [['Бонусы', v.redeemed]] : []),
       ...(v.discount ? [['Скидка', rub(v.discount)]] : []),
       ...(confirmed(v)
         ? [
@@ -836,7 +1050,8 @@
     ]
       .map(([k, x]) => `<div>${k}<strong>${esc(x)}</strong></div>`)
       .join('')}</div>
-    ${!v.replacedBy && (confirmed(v) || paid(v) > 0) ? btn('payment', icon('rub', 16) + 'Оплата и скидка', 'soft', v.id) : ''}
+    ${visitCrm(v)}
+    ${v.attended !== false && !v.replacedBy && (confirmed(v) || paid(v) > 0) ? btn('payment', icon('rub', 16) + 'Оплата и скидка', 'soft', v.id) : ''}
     ${v.originalId ? btn('visit', 'Исходная запись № ' + v.originalId, 'soft', v.originalId) : ''}
     ${v.replacedBy ? btn('visit', 'Новая запись № ' + v.replacedBy, 'soft', v.replacedBy) : ''}
     ${v.pendingDelivery ? '<p>Уведомление в очереди отправки.</p>' : ''}
@@ -845,17 +1060,44 @@
     );
   }
   function client(id) {
-    const c = db.clients.find((c) => c.id == id);
-    const items = db.visits.filter((v) => v.clientId === c.id).sort((a, b) => order(b, a));
+    const p = people.get(Number(id)),
+      c = p.c;
+    const next = p.rows.findLast((r) => confirmed(r.v) && future(r.v))?.v;
+    const receipts = p.rows
+      .filter((r) => !r.v.replacedBy)
+      .flatMap((r) => ledger(r.v))
+      .sort((a, b) => b.id - a.id);
+    const movements = p.rows.filter((r) => r.spent || r.earned);
     openSheet(
       'Карточка клиента',
-      `<div class="stack"><div class="row">${avatar(c.name)}
-    <div><h3>${esc(c.name)}</h3><small>${esc(c.phone || 'Телефон не указан')}</small></div></div>
-    <div class="summary">${line('Связь', c.telegram ? 'Telegram' : 'Телефон')}${c.preferences ? line('Предпочтения', c.preferences) : ''}${c.notes ? line('Заметки', c.notes) : ''}</div>
-    ${btn('profile', 'Изменить данные', 'soft', id)}
-    ${c.phone ? btn('newWait', 'В лист ожидания', 'soft', id) : ''}
-    ${btn('fromClient', icon('plus') + 'Новая запись', 'primary', id)}
-    <h3>История записей</h3><div class="list">${items.map(visitRow).join('') || empty('Записей пока нет')}</div></div>`,
+      `<div class="stack">
+      <div class="row">${avatar(c.name, c.id - 1)}<div class="grow"><h3>${esc(c.name)}</h3><small>${esc(c.phone || 'Телефон не указан')}</small></div>${segmentTag(p)}</div>
+      <div class="crmAccount">
+        <div class="row"><div class="grow"><small>Бонусный баланс</small><h1>${p.points.toLocaleString('ru')}</h1></div>${icon('reward', 36)}</div>
+        <div class="pair"><div><small>За завершённые визиты</small><h3>${rub(p.total)}</h3></div><div><small>Средний чек</small><h3>${p.count ? rub(p.average) : '—'}</h3></div>
+        <div><small>Посещений</small><h3>${p.count}</h3></div><div><small>Средний интервал</small><h3>${p.gap == null ? '—' : p.gap + ' дн.'}</h3></div></div>
+        <small>${p.last ? 'Последний визит · ' + shortDate(p.last) : 'Завершённых визитов пока нет'}${p.points < 0 ? ' · Возврат уменьшил бонусы. Новые начисления погасят разницу.' : ''}</small>
+      </div>
+      ${
+        p.rows.some(({ v }) => confirmed(v) && v.attended == null && v.date + end(v) <= db.today + db.now)
+          ? `<div class="notice"><h3>Посещение не отмечено</h3>${p.rows
+              .filter(({ v }) => confirmed(v) && v.attended == null && v.date + end(v) <= db.today + db.now)
+              .map(({ v }) => btn('visit', shortDate(v.date) + ' · ' + v.time + icon('next', 15), 'listRow', v.id))
+              .join('')}</div>`
+          : ''
+      }
+      ${btn('fromClient', icon('plus') + 'Новая запись', 'primary', id)}
+      <div class="pair">${btn('profile', 'Изменить данные', 'soft', id)}${c.phone ? btn('newWait', 'В лист ожидания', 'soft', id) : ''}</div>
+      <div class="summary crmBio">${line('Связь', c.telegram ? 'Telegram' : 'Телефон')}${line('День рождения', birthdayText(c) || 'Не указан')}${line('Сообщения студии', c.telegram && c.consent ? 'Есть согласие' : 'Отключены')}
+      ${next ? line('Следующий визит', fmt(next.date) + ' · ' + next.time) : ''}
+      ${c.preferences ? line('Предпочтения', c.preferences) : ''}${c.notes ? line('Заметки', c.notes) : ''}</div>
+      <details class="crmDetails"><summary>Оплаты и возвраты · ${rub(sum(receipts, (r) => r.amount))}</summary>
+      <small>Все операции, включая предоплаты. Средний чек рассчитан по состоявшимся визитам.</small>
+      ${receipts.map((r) => btn('visit', `<div class="grow">${shortDate(r.date)}<small>${methods[r.method]} · № ${r.visitId}</small></div><strong>${rub(r.amount)}</strong>`, 'listRow', r.visitId)).join('') || empty('Платежей пока нет.')}</details>
+      <details class="crmDetails"><summary>История бонусов · ${p.points}</summary><small>Начисления учитывают возвраты. При отмене списанные бонусы возвращаются.</small>
+      ${movements.map(({ v, earned, spent }) => btn('visit', `<div class="grow">${shortDate(v.date)}<small>${esc(v.service)}</small></div><strong>${earned ? '+' + earned : ''} ${spent ? '−' + spent : ''}</strong>`, 'listRow', v.id)).join('') || empty('Бонусных операций пока нет.')}</details>
+      <h3>История записей</h3><div class="list">${p.rows.map(({ v, net }) => `<div class="crmVisit">${visitRow(v)}${v.attended ? `<div class="row"><small class="grow">Оплачено · ${rub(net)}</small>${v.rating ? stars(v) : ''}</div>` : ''}</div>`).join('') || empty('Записей пока нет')}</div>
+      </div>`,
     );
   }
   function editStaff(name) {
@@ -1036,8 +1278,34 @@
       obj = Object.fromEntries(data),
       id = Number(f.dataset.id) || null;
     switch (f.dataset.form) {
+      case 'crm':
+        return save(
+          'crm',
+          {
+            earn: +obj.earn,
+            spend: +obj.spend,
+            after: +obj.after,
+            inactive: +obj.inactive,
+            review: data.has('review'),
+            invite: data.has('invite'),
+            birthday: data.has('birthday'),
+          },
+          'Настройки сохранены',
+        );
+      case 'reviews':
+        return save('reviews', { id, score: +obj.score, comment: obj.comment }, 'Отзыв сохранён');
       case 'clients':
-        return save('clients', { id, ...obj }, 'Карточка сохранена');
+        return save(
+          'clients',
+          {
+            id,
+            ...obj,
+            birthday: obj.birthday.split('.').reverse().join('-'),
+            consent: data.has('consent'),
+            crmVersion: customer(id)?.crmVersion || 0,
+          },
+          'Карточка сохранена',
+        );
       case 'rules':
         return save('rules', obj, 'Изменение внесено в график');
       case 'reminders':
@@ -1062,6 +1330,8 @@
             price: +obj.price,
             oldPrice: v.finalPrice ?? v.price ?? null,
             oldDiscount: v.discount || 0,
+            redeemed: +obj.redeemed,
+            oldRedeemed: v.redeemed || 0,
             discount: +obj.discount,
             lastPayment: ledger(v).at(-1)?.id || 0,
             amount: obj.operation === 'terms' ? 0 : (obj.operation === 'refund' ? -1 : 1) * Number(obj.amount),
@@ -1132,6 +1402,42 @@
     if (!b || saving) return;
     const { act, id } = b.dataset;
     switch (act) {
+      case 'segment':
+        segment = id;
+        return render();
+      case 'crmTab':
+        crmTab = id;
+        return render();
+      case 'crmSettings':
+        return crmSettings();
+      case 'review':
+        return reviewForm(id);
+      case 'messagePreview':
+        if (demo) return messagePreview(id);
+        break;
+      case 'simulate':
+        if (demo) return save('simulate', {}, 'Симуляция выполнена');
+        break;
+      case 'attendance':
+      case 'missed': {
+        const v = visitById(id);
+        const came = act === 'attendance';
+        openSheet(
+          came ? 'Подтвердить посещение?' : 'Отметить неявку?',
+          `<div class="stack">
+          <div><h3>${esc(v.name)}</h3><small>${esc(v.service)} · ${fmt(v.date)} в ${v.time}</small></div>
+          <p>${came ? 'Визит войдёт в статистику и бонусную программу.' : 'Визит будет исключён из расчёта посещений. Списанные бонусы вернутся.'} Изменить эту отметку из панели нельзя.</p>
+          <div class="error" role="alert"></div>${btn(came ? 'finish' : 'noShow', 'Подтвердить', came ? 'primary' : 'danger', id)}</div>`,
+        );
+        return;
+      }
+      case 'finish':
+      case 'noShow':
+        return save(
+          'attendance',
+          { id: +id, attended: act === 'finish' },
+          act === 'finish' ? 'Посещение отмечено' : 'Неявка отмечена',
+        );
       case 'profile':
         return profile(id);
       case 'newWait':
@@ -1166,6 +1472,8 @@
       case 'nav':
         document.body.classList.remove('menuOpen');
         page = id;
+        segment = 'all';
+        crmTab = 'base';
         query = '';
         render();
         window.scrollTo(0, 0);
@@ -1238,6 +1546,9 @@
         );
       }
       case 'reset':
+        segment = 'all';
+        crmTab = 'base';
+        query = '';
         demo.reset();
         day = null;
         page = 'calendar';

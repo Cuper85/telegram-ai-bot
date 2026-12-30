@@ -29,6 +29,8 @@ public class AdminController {
     private final StudioRepository studios;
     private final OfferingRepository offerings;
     private final Clock clock;
+    private final CrmService crm;
+    private final CrmDeliveryRepository deliveries;
     private final WorkCalendar work;
     private final ScheduleRuleRepository rules;
     private final PaymentRepository payments;
@@ -39,8 +41,10 @@ public class AdminController {
     public AdminController(BookingRequestService bookings, BookingRequestRepository requests, UserRepository users,
                            SpecialistRepository specialists, StudioRepository studios, OfferingRepository offerings,
                            WorkCalendar work, ScheduleRuleRepository rules, PaymentRepository payments,
-                           WaitEntryRepository queue, WaitlistService waitlist,
+                           WaitEntryRepository queue, WaitlistService waitlist, CrmService crm, CrmDeliveryRepository deliveries,
                            Clock clock, @Value("${gemini.key:}") String key) {
+        this.crm = crm;
+        this.deliveries = deliveries;
         this.bookings = bookings;
         this.requests = requests;
         this.users = users;
@@ -60,10 +64,12 @@ public class AdminController {
     record Person(String name, boolean active, List<String> week, boolean create, long revision) {}
     record Service(Long id, String name, int price, int minutes, boolean startingAt, boolean active,
                    List<String> staff, long revision) {}
-    record Client(long id, String name, String phone, boolean telegram, String notes, String preferences) {}
+    record Client(long id, String name, String phone, boolean telegram, String notes, String preferences,
+                  String birthday, boolean consent, long crmVersion, Instant consentAt) {}
     record Visit(long id, long clientId, String name, String phone, String service, String staff, String date,
                  String time, int minutes, Integer price, boolean startingAt, String status, Long originalId, Long replacedBy,
-                 boolean pendingDelivery, long account, int discount, Integer finalPrice) {}
+                 boolean pendingDelivery, long account, int discount, Integer finalPrice, Boolean attended,
+                 int rewardRate, int redeemed, Integer rating, String feedback) {}
     record Change(String action, Long id, String status, Long clientId, String name, String phone,
                   String service, String staff, String date, String time, Long revision) {}
 
@@ -85,7 +91,8 @@ public class AdminController {
             visits.add(new Visit(r.getId(), user, r.getClientName(), r.getPhone(), r.getService(),
                     r.getSpecialist(), r.getDesiredDate().toString(), r.getDesiredTime().toString(), r.duration(),
                     r.getQuotedPrice(), r.isQuotedStartingAt(), r.getStatus().name(), r.getOriginalId(), r.getReplacedBy(), r.getNotifyAt() != null,
-                    r.account(), r.discount(), r.price()));
+                    r.account(), r.discount(), r.price(), r.getAttended(), r.rewardRate(), r.redeemed(),
+                    r.getRating(), r.getFeedback()));
         }
         for (var user : users.findAll()) {
             var name = (Objects.toString(user.getFirstName(), "") + " " + Objects.toString(user.getLastName(), "")).strip();
@@ -100,6 +107,10 @@ public class AdminController {
                 "services", offerings.findAllByOrderById().stream().map(o -> new Service(o.getId(), o.getName(),
                         o.getPrice(), o.getMinutes(), o.isStartingAt(), o.isActive(), o.getStaff(), rev)).toList(),
                 "clients", clients.values(), "visits", visits));
+        result.put("crm", new Rules(s.earnPercent(), s.spendPercent(), s.returnDays(), s.inactiveDays(),
+                s.birthdays(), s.reviews(), s.invites(), rev));
+        result.put("deliveries", deliveries.findTop100ByOrderBySentAtDesc().stream().map(d ->
+                new Delivery(d.clientId, d.kind, d.visitId, d.attempts, d.sentAt, d.retryAt)).toList());
         result.put("reminderMinutes", s.getReminderMinutes());
         result.put("rules", rules.findAll());
         result.put("payments", payments.findAll(org.springframework.data.domain.Sort.by("id")).stream().map(p -> {
@@ -139,12 +150,13 @@ public class AdminController {
         return Map.of("id", bookings.scheduleFromPanel(draft, change.revision()));
     }
 
-    record Profile(Long id, String name, String phone, String notes, String preferences, long revision) {}
+    record Profile(Long id, String name, String phone, String notes, String preferences, long revision,
+                   String birthday, Boolean consent, Long crmVersion) {}
     record RuleInput(Long id, String staff, ScheduleRule.Kind kind, LocalDate first, LocalDate last,
                      LocalTime start, LocalTime end, long revision) {}
     record Reminder(int minutes, long revision) {}
     record Charge(long id, long lastPayment, int oldDiscount, Integer oldPrice, int price,
-                  int discount, int amount, Payment.Method method) {}
+                  int discount, int amount, Payment.Method method, Integer redeemed, Integer oldRedeemed) {}
     record Money(long id, long account, long visitId, String date, String time, int amount, Payment.Method method) {}
     record WaitInput(Long id, String action, Long sourceId, Long clientId, String service, String staff,
                      LocalDate first, LocalDate last, LocalTime start, LocalTime end, boolean consent, long revision) {}
@@ -155,14 +167,15 @@ public class AdminController {
     private Client client(BotUser u, String fallbackName, String fallbackPhone) {
         return new Client(u.getId(), Objects.requireNonNullElse(u.getProfileName(), fallbackName),
                 Objects.requireNonNullElse(u.getContactPhone(), fallbackPhone), u.getTelegramId() != null,
-                Objects.toString(u.getNotes(), ""), Objects.toString(u.getPreferences(), ""));
+                Objects.toString(u.getNotes(), ""), Objects.toString(u.getPreferences(), ""), u.birthday(),
+                u.hasConsent(), u.crmVersion(), u.consentAt());
     }
 
     @PostMapping("/api/clients")
     @Transactional
     public Map<String,Long> profile(@RequestBody Profile input) {
         edit(input.revision());
-        var client = input.id() == null ? new BotUser() : users.findById(input.id()).orElseThrow(() -> invalid("Клиент не найден."));
+        var client = input.id() == null ? new BotUser() : users.findLockedById(input.id()).orElseThrow(() -> invalid("Клиент не найден."));
         String name = field(input.name(), 100);
         String phone = Objects.toString(input.phone(), "").strip();
         if (!phone.isEmpty() || client.getTelegramId() == null) phone = phone(phone);
@@ -170,6 +183,18 @@ public class AdminController {
         String preferences = Objects.toString(input.preferences(), "").strip();
         require(notes.length() <= 2000 && preferences.length() <= 1000 && !notes.contains("\0")
                 && !preferences.contains("\0"), "Проверьте длину и формат заметок.");
+        if (input.consent() != null || input.birthday() != null) {
+            require(client.crmVersion() == Objects.requireNonNullElse(input.crmVersion(), 0L),
+                    "Настройки клиента изменились. Обновите страницу.");
+            String day = input.birthday();
+            if (day != null && !day.isBlank()) {
+                try { day = MonthDay.parse("--" + day).toString().substring(2); }
+                catch (DateTimeException ex) { throw invalid("Проверьте день и месяц рождения."); }
+            } else day = null;
+            boolean consent = Boolean.TRUE.equals(input.consent());
+            require(!consent || client.getTelegramId() != null, "У клиента нет Telegram.");
+            client.preferences(day, consent, clock.instant());
+        }
         client.profile(name, phone.isEmpty() ? null : phone, notes, preferences);
         return Map.of("id", users.save(client).getId());
     }
@@ -218,6 +243,29 @@ public class AdminController {
         work.checkVisits(person);
     }
 
+    record Rules(int earn, int spend, int after, int inactive, boolean birthday, boolean review, boolean invite, long revision) {}
+    record Delivery(long clientId, CrmDelivery.Kind kind, Long visitId, int attempts, Instant sentAt, Instant retryAt) {}
+    record Attendance(long id, boolean attended) {}
+    record Review(long id, int score, String comment) {}
+
+    @PostMapping("/api/crm")
+    @Transactional
+    public void crm(@RequestBody Rules input) {
+        var settings = edit(input.revision());
+        require(input.earn() >= 0 && input.earn() <= 100 && input.spend() >= 0 && input.spend() <= 100,
+                "Проценты должны быть от 0 до 100.");
+        require(input.after() >= 1 && input.after() <= 730 && input.inactive() >= 1 && input.inactive() <= 730,
+                "Интервал должен быть от 1 до 730 дней.");
+        settings.crm(input.earn(), input.spend(), input.after(), input.inactive(),
+                input.birthday(), input.review(), input.invite());
+    }
+
+    @PostMapping("/api/attendance")
+    public void attendance(@RequestBody Attendance input) { crm.finish(input.id(), input.attended()); }
+
+    @PostMapping("/api/reviews")
+    public void review(@RequestBody Review input) { crm.rate(null, input.id(), input.score(), input.comment()); }
+
     @PostMapping("/api/reminders")
     @Transactional
     public void reminder(@RequestBody Reminder input) {
@@ -236,6 +284,7 @@ public class AdminController {
         var row = requests.findLockedById(c.id()).orElseThrow(() -> invalid("Визит не найден."));
         var history = payments.findByAccountOrderById(row.account());
         require((history.isEmpty() ? 0 : history.getLast().id) == c.lastPayment()
+                && row.redeemed() == Objects.requireNonNullElse(c.oldRedeemed(), 0)
                 && row.discount() == c.oldDiscount() && Objects.equals(row.price(), c.oldPrice()),
                 "Данные об оплате изменились. Обновите страницу.");
         require(row.getReplacedBy() == null && (row.getStatus() == CONFIRMED
@@ -245,8 +294,13 @@ public class AdminController {
                 "Скидка должна быть в пределах стоимости услуги.");
         require(row.getQuotedPrice() == null || (row.isQuotedStartingAt() ? c.price() >= row.getQuotedPrice()
                 : c.price() == row.getQuotedPrice()), "Проверьте исходную цену услуги.");
+        int points = Objects.requireNonNullElse(c.redeemed(), 0);
+        if (row.getStatus() != CONFIRMED)
+            require(points == row.redeemed() && c.discount() == row.discount() && Objects.equals(c.price(), row.price()),
+                    "При возврате нельзя менять условия отменённого визита.");
+        crm.validateRedemption(row, points, c.price() - c.discount());
         long paid = history.stream().mapToLong(p -> p.amount).sum();
-        require(paid + c.amount() >= 0 && paid + c.amount() <= c.price() - c.discount(),
+        require(paid + c.amount() >= 0 && paid + c.amount() <= c.price() - c.discount() - points,
                 "Проверьте сумму оплаты, скидку и остаток.");
         row.setTerms(c.price(), c.discount());
         if (c.amount() == 0) return;
