@@ -22,8 +22,24 @@ public class BotUser {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, updatable = false)
+    @Column(unique = true, updatable = false)
     private Long telegramId;
+
+    private String profileName;
+    private String contactPhone;
+    @Column(length = 2000) private String notes;
+    @Column(length = 1000) private String preferences;
+
+    public void profile(String name, String phone, String notes, String preferences) {
+        this.profileName = name;
+        this.contactPhone = phone;
+        this.notes = notes;
+        this.preferences = preferences;
+    }
+    public String getProfileName() { return profileName; }
+    public String getContactPhone() { return contactPhone; }
+    public String getNotes() { return notes; }
+    public String getPreferences() { return preferences; }
 
     private String username;
 

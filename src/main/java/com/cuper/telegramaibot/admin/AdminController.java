@@ -3,7 +3,7 @@ package com.cuper.telegramaibot.admin;
 import com.cuper.telegramaibot.booking.SalonCatalog;
 import com.cuper.telegramaibot.entity.*;
 import com.cuper.telegramaibot.repository.*;
-import com.cuper.telegramaibot.service.BookingRequestService;
+import com.cuper.telegramaibot.service.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -29,10 +29,17 @@ public class AdminController {
     private final StudioRepository studios;
     private final OfferingRepository offerings;
     private final Clock clock;
+    private final WorkCalendar work;
+    private final ScheduleRuleRepository rules;
+    private final PaymentRepository payments;
+    private final WaitEntryRepository queue;
+    private final WaitlistService waitlist;
     private final boolean keyConfigured;
 
     public AdminController(BookingRequestService bookings, BookingRequestRepository requests, UserRepository users,
                            SpecialistRepository specialists, StudioRepository studios, OfferingRepository offerings,
+                           WorkCalendar work, ScheduleRuleRepository rules, PaymentRepository payments,
+                           WaitEntryRepository queue, WaitlistService waitlist,
                            Clock clock, @Value("${gemini.key:}") String key) {
         this.bookings = bookings;
         this.requests = requests;
@@ -40,6 +47,11 @@ public class AdminController {
         this.specialists = specialists;
         this.studios = studios;
         this.offerings = offerings;
+        this.work = work;
+        this.rules = rules;
+        this.payments = payments;
+        this.queue = queue;
+        this.waitlist = waitlist;
         this.clock = clock;
         this.keyConfigured = !key.isBlank();
     }
@@ -48,10 +60,10 @@ public class AdminController {
     record Person(String name, boolean active, List<String> week, boolean create, long revision) {}
     record Service(Long id, String name, int price, int minutes, boolean startingAt, boolean active,
                    List<String> staff, long revision) {}
-    record Client(long id, String name, String phone) {}
+    record Client(long id, String name, String phone, boolean telegram, String notes, String preferences) {}
     record Visit(long id, long clientId, String name, String phone, String service, String staff, String date,
                  String time, int minutes, Integer price, boolean startingAt, String status, Long originalId, Long replacedBy,
-                 boolean pendingDelivery) {}
+                 boolean pendingDelivery, long account, int discount, Integer finalPrice) {}
     record Change(String action, Long id, String status, Long clientId, String name, String phone,
                   String service, String staff, String date, String time, Long revision) {}
 
@@ -69,24 +81,36 @@ public class AdminController {
         var visits = new ArrayList<Visit>();
         for (var r : requests.forAdmin()) {
             long user = r.getUser().getId();
-            clients.putIfAbsent(user, new Client(user, r.getClientName(), r.getPhone()));
+            clients.putIfAbsent(user, client(r.getUser(), r.getClientName(), r.getPhone()));
             visits.add(new Visit(r.getId(), user, r.getClientName(), r.getPhone(), r.getService(),
                     r.getSpecialist(), r.getDesiredDate().toString(), r.getDesiredTime().toString(), r.duration(),
-                    r.getQuotedPrice(), r.isQuotedStartingAt(), r.getStatus().name(), r.getOriginalId(), r.getReplacedBy(), r.getNotifyAt() != null));
+                    r.getQuotedPrice(), r.isQuotedStartingAt(), r.getStatus().name(), r.getOriginalId(), r.getReplacedBy(), r.getNotifyAt() != null,
+                    r.account(), r.discount(), r.price()));
         }
         for (var user : users.findAll()) {
             var name = (Objects.toString(user.getFirstName(), "") + " " + Objects.toString(user.getLastName(), "")).strip();
-            clients.putIfAbsent(user.getId(), new Client(user.getId(), name.isEmpty() ? "Клиент №" + user.getId() : name, ""));
+            clients.putIfAbsent(user.getId(), client(user, name.isEmpty() ? "Клиент №" + user.getId() : name, ""));
         }
         var now = LocalDateTime.now(clock);
-        return Map.of("today", now.toLocalDate().toString(), "now", now.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString(),
+        Map<String, Object> result = new LinkedHashMap<>(Map.of("today", now.toLocalDate().toString(), "now", now.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString(),
                 "zone", clock.getZone().getId(), "keyConfigured", keyConfigured, "revision", rev,
                 "settings", new Settings(s.getTitle(), s.isAssistant(), s.getGreeting(), s.getTone(), s.getInformation(), rev),
                 "staff", specialists.findAll().stream().sorted(Comparator.comparing(Specialist::getName))
                         .map(p -> new Person(p.getName(), p.isActive(), p.getWeek(), false, rev)).toList(),
                 "services", offerings.findAllByOrderById().stream().map(o -> new Service(o.getId(), o.getName(),
                         o.getPrice(), o.getMinutes(), o.isStartingAt(), o.isActive(), o.getStaff(), rev)).toList(),
-                "clients", clients.values(), "visits", visits);
+                "clients", clients.values(), "visits", visits));
+        result.put("reminderMinutes", s.getReminderMinutes());
+        result.put("rules", rules.findAll());
+        result.put("payments", payments.findAll(org.springframework.data.domain.Sort.by("id")).stream().map(p -> {
+            var at = p.recorded.atZone(clock.getZone());
+            return new Money(p.id, p.account, p.visitId, at.toLocalDate().toString(),
+                    at.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString(), p.amount, p.method);
+        }).toList());
+        result.put("waitlist", queue.findAll().stream().map(w -> new WaitView(w.id, w.user.getId(), w.name, w.phone,
+                w.user.getTelegramId() != null, w.service, w.staff, w.first, w.last, w.start, w.end, w.state,
+                w.sourceId, w.offered, w.offeredStaff, w.visitId, w.sendAt != null)).toList());
+        return result;
     }
 
     @PostMapping("/api/visits")
@@ -107,16 +131,170 @@ public class AdminController {
             draft.setUser(users.findById(change.clientId()).orElseThrow(() -> invalid("Клиент не найден.")));
             draft.setService(field(change.service(), 150));
             draft.setClientName(field(change.name(), 100));
-            var phone = field(change.phone(), 30);
-            require(phone.matches("\\+?[\\d ()-]+") && phone.replaceAll("\\D", "").matches("\\d{10,15}"),
-                    "Проверьте номер телефона.");
-            draft.setPhone(phone);
+            draft.setPhone(phone(change.phone()));
         }
         draft.setSpecialist(field(change.staff(), 100));
         draft.setDesiredDate(LocalDate.parse(field(change.date(), 10)));
         draft.setDesiredTime(LocalTime.parse(field(change.time(), 5)));
         return Map.of("id", bookings.scheduleFromPanel(draft, change.revision()));
     }
+
+    record Profile(Long id, String name, String phone, String notes, String preferences, long revision) {}
+    record RuleInput(Long id, String staff, ScheduleRule.Kind kind, LocalDate first, LocalDate last,
+                     LocalTime start, LocalTime end, long revision) {}
+    record Reminder(int minutes, long revision) {}
+    record Charge(long id, long lastPayment, int oldDiscount, Integer oldPrice, int price,
+                  int discount, int amount, Payment.Method method) {}
+    record Money(long id, long account, long visitId, String date, String time, int amount, Payment.Method method) {}
+    record WaitInput(Long id, String action, Long sourceId, Long clientId, String service, String staff,
+                     LocalDate first, LocalDate last, LocalTime start, LocalTime end, boolean consent, long revision) {}
+    record WaitView(long id, long clientId, String name, String phone, boolean telegram, String service, String staff,
+                    LocalDate first, LocalDate last, LocalTime start, LocalTime end, WaitEntry.State state,
+                    Long sourceId, LocalDateTime offered, String offeredStaff, Long visitId, boolean pending) {}
+
+    private Client client(BotUser u, String fallbackName, String fallbackPhone) {
+        return new Client(u.getId(), Objects.requireNonNullElse(u.getProfileName(), fallbackName),
+                Objects.requireNonNullElse(u.getContactPhone(), fallbackPhone), u.getTelegramId() != null,
+                Objects.toString(u.getNotes(), ""), Objects.toString(u.getPreferences(), ""));
+    }
+
+    @PostMapping("/api/clients")
+    @Transactional
+    public Map<String,Long> profile(@RequestBody Profile input) {
+        edit(input.revision());
+        var client = input.id() == null ? new BotUser() : users.findById(input.id()).orElseThrow(() -> invalid("Клиент не найден."));
+        String name = field(input.name(), 100);
+        String phone = Objects.toString(input.phone(), "").strip();
+        if (!phone.isEmpty() || client.getTelegramId() == null) phone = phone(phone);
+        String notes = Objects.toString(input.notes(), "").strip();
+        String preferences = Objects.toString(input.preferences(), "").strip();
+        require(notes.length() <= 2000 && preferences.length() <= 1000 && !notes.contains("\0")
+                && !preferences.contains("\0"), "Проверьте длину и формат заметок.");
+        client.profile(name, phone.isEmpty() ? null : phone, notes, preferences);
+        return Map.of("id", users.save(client).getId());
+    }
+
+    private String phone(String value) {
+        var phone = field(value, 30);
+        require(phone.matches("\\+?[\\d ()-]+") && phone.replaceAll("\\D", "").matches("\\d{7,15}"),
+                "Проверьте номер телефона.");
+        return phone;
+    }
+
+    private void interval(LocalTime start, LocalTime end) {
+        require(start != null && end != null && start.isBefore(end) && start.getHour() >= 10
+                && !end.isAfter(LocalTime.of(21,0)) && start.equals(start.truncatedTo(ChronoUnit.MINUTES))
+                && end.equals(end.truncatedTo(ChronoUnit.MINUTES)), "Проверьте интервал в пределах 10:00–21:00.");
+    }
+
+    @PostMapping("/api/rules")
+    @Transactional
+    public void scheduleRule(@RequestBody RuleInput data) {
+        edit(data.revision());
+        var rule = data.id() == null ? new ScheduleRule() : rules.findById(data.id())
+                .orElseThrow(() -> invalid("Изменение графика уже удалено."));
+        String name = data.id() == null ? field(data.staff(), 60) : rule.staff;
+        var person = specialists.findByNameInOrderByName(List.of(name)).stream().findFirst()
+                .orElseThrow(() -> invalid("Мастер не найден."));
+        if (data.id() != null) {
+            rules.delete(rule);
+        } else {
+            require(data.first() != null && data.last() != null && !data.last().isBefore(data.first()) && data.kind() != null,
+                    "Укажите корректные даты и тип изменения.");
+            rule.staff = name;
+            rule.first = data.first();
+            rule.last = data.last();
+            rule.kind = data.kind();
+            if (!rule.absence()) {
+                interval(data.start(), data.end());
+                rule.start = data.start();
+                rule.end = data.end();
+            }
+            require(rules.findByStaff(name).stream().noneMatch(other -> !rule.first.isAfter(other.last)
+                    && !rule.last.isBefore(other.first) && (rule.kind == ScheduleRule.Kind.SHIFT && other.kind == rule.kind
+                    || rule.absence() && other.absence())), "Период пересекается с другой сменой или отсутствием.");
+            rules.save(rule);
+        }
+        work.checkVisits(person);
+    }
+
+    @PostMapping("/api/reminders")
+    @Transactional
+    public void reminder(@RequestBody Reminder input) {
+        var studio = edit(input.revision());
+        require(input.minutes() >= 0 && input.minutes() <= 10080, "От 0 до 10 080 минут.");
+        studio.setReminderMinutes(input.minutes());
+        var now = LocalDateTime.now(clock);
+        for (var visit : requests.findByStatusAndDesiredDateGreaterThanEqual(CONFIRMED, now.toLocalDate())) {
+            if (visit.start().isAfter(now) && !visit.wasReminded()) visit.planReminder(input.minutes(), clock);
+        }
+    }
+
+    @PostMapping("/api/payments")
+    @Transactional
+    public void payment(@RequestBody Charge c) {
+        var row = requests.findLockedById(c.id()).orElseThrow(() -> invalid("Визит не найден."));
+        var history = payments.findByAccountOrderById(row.account());
+        require((history.isEmpty() ? 0 : history.getLast().id) == c.lastPayment()
+                && row.discount() == c.oldDiscount() && Objects.equals(row.price(), c.oldPrice()),
+                "Данные об оплате изменились. Обновите страницу.");
+        require(row.getReplacedBy() == null && (row.getStatus() == CONFIRMED
+                || row.getStatus() == BookingRequest.BookingStatus.CANCELLED && c.amount() < 0),
+                "Оплата доступна для подтверждённого визита. После отмены можно оформить возврат.");
+        require(c.price() > 0 && c.price() <= 10000000 && c.discount() >= 0 && c.discount() <= c.price(),
+                "Скидка должна быть в пределах стоимости услуги.");
+        require(row.getQuotedPrice() == null || (row.isQuotedStartingAt() ? c.price() >= row.getQuotedPrice()
+                : c.price() == row.getQuotedPrice()), "Проверьте исходную цену услуги.");
+        long paid = history.stream().mapToLong(p -> p.amount).sum();
+        require(paid + c.amount() >= 0 && paid + c.amount() <= c.price() - c.discount(),
+                "Проверьте сумму оплаты, скидку и остаток.");
+        row.setTerms(c.price(), c.discount());
+        if (c.amount() == 0) return;
+        require(c.method() != null, "Выберите способ оплаты.");
+        var payment = new Payment();
+        payment.account = row.account();
+        payment.visitId = row.getId();
+        payment.method = c.method();
+        payment.recorded = clock.instant();
+        payment.amount = c.amount();
+        payments.save(payment);
+    }
+
+    @PostMapping("/api/waitlist")
+    @Transactional
+    public Map<String,String> waitlist(@RequestBody WaitInput input) {
+        if (input.id() != null) {
+            String result = waitlist.decide(null, input.id(), input.sourceId(), input.action());
+            return Map.of("message", result);
+        }
+        edit(input.revision());
+        require(input.clientId() != null && input.consent(), "Требуется согласие клиента.");
+        var user = users.findById(input.clientId()).orElseThrow(() -> invalid("Клиент не найден."));
+        var last = requests.findByUserOrderByIdDesc(user, org.springframework.data.domain.PageRequest.of(0,1));
+        var client = client(user, last.isEmpty() ? Objects.toString(user.getFirstName(),"Клиент") : last.getFirst().getClientName(),
+                last.isEmpty() ? "" : last.getFirst().getPhone());
+        var w = new WaitEntry();
+        w.user = user;
+        w.name = field(client.name(), 100);
+        w.phone = phone(client.phone());
+        var item = offerings.findByName(field(input.service(), 100)).filter(Offering::isActive)
+                .orElseThrow(() -> invalid("Услуга не найдена."));
+        w.service = item.getName();
+        w.staff = input.staff() == null || input.staff().isBlank() ? null : input.staff();
+        require(specialists.findAllById(item.getStaff()).stream().anyMatch(p -> p.isActive()
+                && (w.staff == null || w.staff.equals(p.getName()))), "Выберите доступного специалиста.");
+        require(input.first() != null && input.last() != null && !input.first().isBefore(LocalDate.now(clock))
+                && !input.last().isBefore(input.first()), "Проверьте даты ожидания.");
+        interval(input.start(), input.end());
+        require(Duration.between(input.start(), input.end()).toMinutes() >= item.getMinutes(), "Процедура не помещается в интервал.");
+        w.first = input.first();
+        w.last = input.last();
+        w.start = input.start();
+        w.end = input.end();
+        queue.save(w);
+        return Map.of("message","Клиент добавлен в лист ожидания");
+    }
+
 
     private Studio edit(long revision) {
         var s = studios.findLockedById(1L).orElseThrow();
@@ -152,11 +330,7 @@ public class AdminController {
                     .orElseThrow(() -> invalid("Мастер не найден."));
         }
         person.configure(p.active(), p.week());
-        var now = LocalDateTime.now(clock);
-        for (var r : requests.findBySpecialistAndStatusAndDesiredDateGreaterThanEqual(name, CONFIRMED, now.toLocalDate())) {
-            if (r.start().plusMinutes(r.duration()).isAfter(now))
-                require(person.works(r.start(), r.duration()), "Сначала перенесите запись №" + r.getId() + " за пределами смены.");
-        }
+        work.checkVisits(person);
         specialists.save(person);
     }
 

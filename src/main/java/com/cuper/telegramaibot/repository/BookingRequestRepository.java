@@ -27,6 +27,7 @@ public interface BookingRequestRepository extends JpaRepository<BookingRequest, 
     boolean existsByUserAndServiceAndIdGreaterThan(BotUser user, String service, Long id);
     List<BookingRequest> findByUserAndDesiredDateAndServiceAndStatus(
             BotUser user, LocalDate day, String service, BookingRequest.BookingStatus status);
+    List<BookingRequest> findByStatusAndDesiredDateGreaterThanEqual(BookingRequest.BookingStatus status, LocalDate date);
     List<BookingRequest> findByDesiredDateAndStatus(LocalDate date, BookingRequest.BookingStatus status);
     List<BookingRequest> findTop20ByRemindAtLessThanEqualAndNotifyAtIsNullOrderByRemindAt(Instant now);
     List<BookingRequest> findByUserOrderByIdDesc(BotUser user, org.springframework.data.domain.Pageable page);

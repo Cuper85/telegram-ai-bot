@@ -117,7 +117,7 @@ public class RebookingService {
             return invalid;
         }
         var source = requests.findLockedById(id).orElse(null);
-        if (source == null || !source.isDeclined() || source.getUser().getTelegramId() != actor) return invalid;
+        if (source == null || !source.isDeclined() || !Objects.equals(source.getUser().getTelegramId(), actor)) return invalid;
         var user = source.getUser();
         if (drafts.findByUser(user) != null) {
             return Result.alert("У вас уже есть анкета. Продолжите её через /book или закройте командой /cancel.");

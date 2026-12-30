@@ -43,7 +43,14 @@ public class BookingRequestService {
         this.schedule = schedule;
     }
 
+    public record Released(Long visitId) {}
+
+    private void release(BookingRequest visit) {
+        if (visit.getSpecialist() != null && upcoming(visit)) events.publishEvent(new Released(visit.getId()));
+    }
+
     private void enqueue(BookingRequest request) {
+        if (request.getUser().getTelegramId() == null) return;
         request.queueNotification(clock.instant());
         events.publishEvent(new NotificationDue(request.getId()));
     }
@@ -105,6 +112,7 @@ public class BookingRequestService {
         } else if (action.equals("cancel") && row.getStatus() == CONFIRMED && upcoming(row)) {
             requireNoPendingMove(id);
             row.cancelByStudio();
+            release(row);
             enqueue(row);
         } else throw new IllegalArgumentException("Действие недоступно для этой записи.");
     }
@@ -164,9 +172,12 @@ public class BookingRequestService {
             var assigned = schedule.assign(request);
             if (assigned.isEmpty()) return "У мастера нет свободного времени. Отклоните заявку или уточните расписание.";
             request.setSpecialist(assigned.get());
-            if (original != null) original.replaceWith(id);
-            var remindAt = request.start().atZone(clock.getZone()).toInstant().minus(Duration.ofDays(1));
-            if (remindAt.isAfter(clock.instant())) request.setRemindAt(remindAt);
+            if (original != null) {
+                request.carryTerms(original);
+                original.replaceWith(id);
+                release(original);
+            }
+            request.planReminder(catalog.settings().getReminderMinutes(), clock);
         }
         request.setStatus(status);
         enqueue(request);
@@ -179,6 +190,7 @@ public class BookingRequestService {
         var row = requests.findLockedById(id).orElse(null);
         if (!canWithdraw(row, user)) return "Заявка недоступна для отмены.";
         if (row.getStatus() == CONFIRMED) {
+            release(row);
             requests.findByOriginalIdAndStatus(id, WAITING_CONFIRMATION).ifPresent(change -> {
                 change.withdraw(clock.instant());
                 events.publishEvent(new NotificationDue(change.getId()));

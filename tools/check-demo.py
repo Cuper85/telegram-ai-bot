@@ -72,9 +72,26 @@ def check(page):
     submit()
     expect(page.locator("[name=assistant]")).not_to_be_checked()
     action("reset")
+    action("reminder")
+    action("lead", 120)
+    submit()
+    action("reminder")
+    expect(page.locator("dialog [name=minutes]")).to_have_value("120")
+    action("close")
+    action("visit", 102)
+    action("cancel")
+    action("decide")
+    nav("queue")
+    action("waitDetail", 1)
+    expect(page.locator("dialog")).to_contain_text("14:30")
+    action("take")
+    expect(page.locator("[data-act=waitDetail]")).to_have_count(2)
+    nav("calendar")
+    expect(page.locator(".event")).to_have_count(19)
+    action("reset")
     for width in (320, 390, 768, 1140, 1440):
         page.set_viewport_size({"width": width, "height": 844})
-        for view in ("ai", "clients", "inbox", "team", "service", "chart", "calendar"):
+        for view in ("ai", "clients", "inbox", "queue", "team", "service", "chart", "calendar"):
             nav(view)
             assert page.evaluate("document.body.scrollWidth <= innerWidth"), (view, width)
 

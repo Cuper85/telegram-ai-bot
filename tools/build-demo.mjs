@@ -9,6 +9,7 @@ const app = file('app.js').toString();
 const page = file('index.html')
   .toString()
   .replace('<link rel="stylesheet" href="ui.css">', () => '<style>' + css + '</style>')
+  .replace('<script src="work.js"></script>', () => '<script>' + file('work.js') + '</script>')
   .replace('<script src="app.js"></script>', () => '<script>' + data + '\n' + app + '</script>')
   .replaceAll('mark.svg', logo)
   .replace(

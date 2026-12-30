@@ -9,6 +9,7 @@
     calendar: 'Календарь',
     inbox: 'Заявки',
     clients: 'Клиенты',
+    queue: 'Лист ожидания',
     team: 'Мастера',
     service: 'Услуги',
     chart: 'Аналитика',
@@ -16,6 +17,7 @@
   };
   const modes = { day: 'День', week: 'Неделя', month: 'Месяц' };
   const icons = {
+    queue: 'M4 4h16M4 20h16M6 4v3l5 5-5 5v3M18 4v3l-5 5 5 5v3',
     calendar: 'M6 5H4Q2 5 2 7V19Q2 21 4 21H20Q22 21 22 19V7Q22 5 20 5H18M8 5H16M7 3V7M17 3V7M2 10H22M7 15h2m4 0h2',
     inbox: 'M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5',
     clients: 'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 3a4 4 0 1 0 .01 0M16 3a4 4 0 0 1 0 8m1 3q5 1 5 7',
@@ -78,7 +80,7 @@
   const future = (v) => v.date + v.time > db.today + db.now;
   const visitById = (id) => db.visits.find((v) => v.id == id);
   const staffByName = (name) => db.staff.find((p) => p.name === name);
-  const shift = (p, d) => (p?.active ? p.week[weekday(d)] : '-');
+  const shift = (p, d) => workDay(p, d, db.rules).shift;
   const initials = (name) =>
     name
       .split(/\s+/)
@@ -152,17 +154,304 @@
     } else day = add(day, (mode === 'week' ? 7 : 1) * n);
     render();
   }
+
+  const kinds = {
+    SHIFT: 'Особая смена',
+    VACATION: 'Отпуск',
+    SICK: 'Больничный',
+    OFF: 'Выходной',
+    LUNCH: 'Обед',
+    BUFFER: 'Технический перерыв',
+  };
+  const methods = { CARD: 'Карта', CASH: 'Наличные', TRANSFER: 'Перевод' };
+  const account = (v) => v.account || v.id;
+  const ledger = (v) => db.payments.filter((p) => p.account === account(v));
+  const sum = (items, fn) => items.reduce((s, i) => s + fn(i), 0);
+  const paid = (v) => sum(ledger(v), (p) => p.amount);
+  const due = (v) => (v.finalPrice ?? v.price ?? 0) - (v.discount || 0);
+  const customer = (id) => db.clients.find((c) => c.id == id);
+  const shortDate = (d) => fmt(d, { day: 'numeric', month: 'short', year: 'numeric' });
+  const line = (label, v) => `<div>${esc(label)}<strong>${esc(v)}</strong></div>`;
+  const monthDay = (d) => fmt(d, { day: 'numeric', month: 'short' });
+  const area = (text, id, value, max) =>
+    `<label>${text}<textarea rows="3" name="${id}" maxlength="${max}">${esc(value)}</textarea></label>`;
+  function profile(id) {
+    const c = customer(id) || {};
+    openSheet(
+      id ? 'Данные клиента' : 'Новый клиент',
+      `<form class="stack" data-form="clients" data-id="${id}">
+      ${field('Имя и фамилия', 'name', c.name, 'text', 'maxlength="100"')}
+      <label>Телефон<input type="tel" name="phone" value="${esc(c.phone)}" placeholder="+7 900 000-00-00" maxlength="30" ${c.telegram ? '' : 'required'}></label>
+      ${area('Предпочтения', 'preferences', c.preferences, 1000)}
+      ${area('Заметки администратора', 'notes', c.notes, 2000)}
+      <p>${c.telegram ? 'Контакт связан с Telegram.' : 'Связь по телефону. Бот не будет отправлять сообщения.'} Заметки и предпочтения видны только в панели.</p>
+      ${submit(id ? 'Сохранить' : 'Добавить клиента')}</form>`,
+    );
+  }
+  function rulesFor(name) {
+    const records = db.rules.filter((r) => r.staff === name).sort((a, b) => a.first.localeCompare(b.first));
+    return `<section class="stack"><div class="row"><h3 class="grow">Изменения графика</h3>${btn('addRule', icon('plus', 16) + 'Добавить', 'soft', name)}</div>
+      ${records.map((r) => `<div class="row line"><div class="grow"><strong>${kinds[r.kind]}</strong><small>${shortDate(r.first)}${r.last !== r.first ? ' – ' + shortDate(r.last) : ''} ${r.start ? ' · ' + r.start.slice(0, 5) + '–' + r.end.slice(0, 5) : ''}</small></div>${btn('removeRule', icon('close', 17), 'round', r.id, 'Убрать изменение')}</div>`).join('') || '<p>Здесь можно назначить смену на дату, отметить отпуск, больничный или перерыв.</p>'}</section>`;
+  }
+  function editRule(name) {
+    const first = day >= db.today ? day : db.today;
+    openSheet(
+      'Изменение графика',
+      `<form class="stack" data-form="rules">
+      ${field('Мастер', 'staff', name, 'text', 'readonly')}
+      ${select(
+        'Тип изменения',
+        'kind',
+        Object.entries(kinds)
+          .map(([k, l]) => op(k, l, k === 'LUNCH'))
+          .join(''),
+      )}
+      <div class="pair">${field('Начало периода', 'first', first, 'date')}${field('Конец включительно', 'last', first, 'date')}</div>
+      <div class="pair" id="workHours">${field('С', 'start', '13:00', 'time', 'min="10:00" max="20:59"')}${field('До', 'end', '14:00', 'time', 'min="10:01" max="21:00"')}</div>
+      <p>Применяется каждый день указанного периода. Особая смена заменяет обычную. Больничный и отпуск закрывают день целиком.</p>
+      ${submit('Применить к графику')}${btn('staff', 'Назад', 'soft', name)}</form>`,
+    );
+    const el = dialog.querySelector('form').elements;
+    el.kind.onchange = () => {
+      const off = ['OFF', 'SICK', 'VACATION'].includes(el.kind.value);
+      $('#workHours').hidden = off;
+      el.start.disabled = el.end.disabled = off;
+      if (!off) {
+        el.start.value = el.kind.value === 'SHIFT' ? '10:00' : '13:00';
+        el.end.value = el.kind.value === 'SHIFT' ? '21:00' : '14:00';
+      }
+    };
+    el.first.onchange = () => {
+      if (el.first.value > el.last.value) el.last.value = el.first.value;
+    };
+  }
+  function blocks(p, d) {
+    const w = workDay(p, d, db.rules);
+    let cursor = 600;
+    const area = (a, b) => `top:calc(var(--hour)*${(a - 600) / 60});height:calc(var(--hour)*${(b - a) / 60})`;
+    let html = '';
+    for (const [a, b] of [...w.free, [1260, 1260]]) {
+      if (cursor < a) html += `<div class="off" style="${area(cursor, a)}"></div>`;
+      if (a < b && d >= db.today)
+        html += `<button type="button" tabindex="-1" aria-label="Добавить запись" class="slot" data-act="slot" data-id="${esc(p.name)}" style="${area(a, b)}"></button>`;
+      cursor = b;
+    }
+    if (w.shift !== '-')
+      for (const br of w.breaks) {
+        const label = kinds[br.kind] + ' · ' + time(br.from) + '–' + time(br.to);
+        html += `<button class="breakLabel" type="button" data-act="staff" data-id="${esc(p.name)}" style="${area(br.from, br.to)}" title="${label}">${label}</button>`;
+      }
+    return html;
+  }
+  function reminder() {
+    openSheet(
+      'Напоминания',
+      `<form class="stack" data-form="reminders">
+      <div class="summary">${line('Канал', 'Telegram')}${line('Сейчас', db.reminderMinutes ? 'За ' + db.reminderMinutes + ' мин' : 'Выключены')}</div>
+      ${field('За сколько минут до визита', 'minutes', db.reminderMinutes, 'number', 'min="0" max="10080"')}
+      <div class="slots">${[
+        [0, 'Выключить'],
+        [60, '1 час'],
+        [120, '2 часа'],
+        [1440, 'Сутки'],
+        [2880, '2 дня'],
+      ]
+        .map(([v, l]) => btn('lead', l, 'soft', v))
+        .join('')}</div>
+      <p>Одно напоминание на подтверждённый визит. Изменение действует и на предстоящие визиты, если время уведомления ещё не наступило. Уже отправленные сообщения не дублируются.</p>
+      ${submit('Сохранить настройки')}</form>`,
+    );
+  }
+  function payment(v) {
+    const received = paid(v),
+      total = due(v),
+      history = ledger(v),
+      cancelled = !confirmed(v);
+    const editable = !v.price || v.startingAt;
+    openSheet(
+      'Оплата · №' + v.id,
+      `<form class="stack" data-form="payments" data-id="${v.id}">
+      <div><h3>${esc(v.name)}</h3><small>${esc(v.service)} · ${shortDate(v.date)}</small></div>
+      <div class="pair">${field('Стоимость, ₽', 'price', v.finalPrice ?? v.price, 'number', `min="${v.price || 1}" max="10000000" ${editable && !cancelled ? '' : 'readonly'}`)}
+      ${field('Скидка, ₽', 'discount', v.discount || 0, 'number', cancelled ? 'readonly' : 'min="0"')}</div>
+      <div class="summary" id="balance"></div>
+      ${select('Операция', 'operation', (!cancelled ? op('charge', 'Принять оплату', total > received) + op('terms', 'Только изменить стоимость или скидку', false) : '') + (received ? op('refund', 'Оформить возврат', cancelled) : ''))}
+      <div id="paymentFields" class="pair">${field('Сумма, ₽', 'amount', 1, 'number', 'min="1"')}
+      ${select(
+        'Способ',
+        'method',
+        Object.entries(methods)
+          .map(([k, l]) => op(k, l))
+          .join(''),
+      )}</div>
+      <p>Здесь фиксируются уже проведённые расчёты. Деньги с карты не списываются.</p>
+      ${submit('Сохранить операцию')}
+      ${
+        history.length
+          ? `<h3>История расчётов</h3>${history
+              .toReversed()
+              .map(
+                (p) =>
+                  `<div class="row line"><div class="grow">${methods[p.method]}<small>${shortDate(p.date)} · ${p.time}</small></div><strong>${rub(p.amount)}</strong></div>`,
+              )
+              .join('')}`
+          : ''
+      }</form>`,
+    );
+    const f = dialog.querySelector('form'),
+      el = f.elements;
+    function recalc() {
+      const balance = +el.price.value - +el.discount.value - received;
+      $('#balance').innerHTML =
+        line('Получено', rub(received)) + line(balance < 0 ? 'К возврату' : 'Остаток', rub(Math.abs(balance)));
+      const off = el.operation.value === 'terms';
+      $('#paymentFields').hidden = off;
+      el.amount.disabled = el.method.disabled = off;
+      el.amount.value = el.operation.value === 'refund' ? received : Math.max(balance, 0);
+    }
+    el.price.oninput = el.discount.oninput = el.operation.onchange = recalc;
+    if (!cancelled && total === received && v.price) el.operation.value = 'terms';
+    recalc();
+  }
+  function finance(data, list) {
+    const indexed = new Map(db.visits.map((v) => [v.id, v]));
+    const tx = db.payments.filter(
+      (p) => list.includes(p.date) && (!filter || indexed.get(p.visitId)?.staff === filter),
+    );
+    const income = sum(tx, (p) => Math.max(0, p.amount)),
+      refunds = sum(tx, (p) => Math.max(0, -p.amount));
+    const discounts = sum(data.rows, (v) => v.discount || 0);
+    const outstanding = sum(data.rows, (v) => Math.max(0, due(v) - paid(v)));
+    const trend = list.map((d) => ({
+      d,
+      amount: sum(
+        tx.filter((p) => p.date === d),
+        (p) => p.amount,
+      ),
+    }));
+    const max = Math.max(1, ...trend.map((x) => Math.abs(x.amount)));
+    const count = new Set(tx.filter((p) => p.amount > 0).map((p) => p.account)).size;
+    return `<section class="finance stack"><div class="moneyTop">
+      <div><small>Фактическая выручка</small><h1>${rub(income - refunds)}</h1><small>Поступления за вычетом возвратов</small></div>
+      <div><small>Скидки по визитам</small><h2>${rub(discounts)}</h2></div>
+      <div><small>Остаток к оплате</small><h2>${rub(outstanding)}</h2></div>
+      <div><small>Возвраты</small><h2>${rub(refunds)}</h2></div></div>
+      <div class="panel stack"><div class="row"><h3 class="grow">Поступления · ${rub(income)}</h3><small>На оплаченный визит · ${count ? rub(Math.round(income / count)) : '—'}</small></div>
+      ${list.length > 1 ? `<div class="moneyTrend">${trend.map(({ d, amount }) => btn('day', `<i style="height:${Math.max(2, (Math.abs(amount) * 82) / max)}px" class="${amount < 0 ? 'negative' : ''}"></i><small>${+d.slice(-2)}</small>`, 'barDay', d, fmt(d) + ' · ' + rub(amount))).join('')}</div>` : ''}
+      <div class="channels">${Object.entries(methods)
+        .map(
+          ([k, l]) =>
+            `<div><small>${l}</small><strong>${rub(
+              sum(
+                tx.filter((p) => p.method === k),
+                (p) => p.amount,
+              ),
+            )}</strong></div>`,
+        )
+        .join('')}</div>
+      <p>Поступления и возвраты учитываются по дате операции. План, скидки и остаток рассчитываются по датам визитов.</p></div>
+      <details class="panel"><summary>История операций · ${tx.length}</summary>${
+        tx
+          .toReversed()
+          .map((p) =>
+            btn(
+              'visit',
+              `<div class="grow">${esc(indexed.get(p.visitId)?.name)}<small>${monthDay(p.date)} · ${p.time} · ${methods[p.method]}</small></div><strong>${rub(p.amount)}</strong>`,
+              'listRow',
+              p.visitId,
+            ),
+          )
+          .join('') || empty('За период операций нет')
+      }</details></section>`;
+  }
+
+  function queueView() {
+    const open = db.waitlist
+      .filter((w) => ['WAITING', 'OFFERED'].includes(w.state) && w.last >= db.today)
+      .sort((a, b) => Number(b.state === 'OFFERED') - Number(a.state === 'OFFERED') || a.id - b.id);
+    return `<div class="stack"><div class="row notice">${icon('clock', 23)}<div class="grow">При отмене или переносе визита подходящие клиенты получают предложение.<small>Бот сам напишет в Telegram. Клиентам без Telegram нужно позвонить. Время получит тот, кто первым подтвердит визит.</small></div></div>
+      ${demo && db.visits.some((v) => v.id === 102 && confirmed(v)) ? '<p>Попробуй отменить сегодняшний визит на 14:30 у Анны Беловой. В этом разделе появится предложение для клиента.</p>' : ''}
+      <div class="panel list">${
+        open
+          .map((w) =>
+            btn(
+              'waitDetail',
+              `${avatar(w.name, w.id)}<div class="grow"><strong>${esc(w.name)}</strong><small>${esc(w.service)} · ${esc(w.offeredStaff || w.staff || 'Любой мастер')}</small>${w.state === 'OFFERED' ? `<small class="offerTime">${monthDay(w.offered.slice(0, 10))} в ${w.offered.slice(11, 16)}</small>` : `<small>${monthDay(w.first)} – ${monthDay(w.last)} · ${w.start.slice(0, 5)}–${w.end.slice(0, 5)}</small>`}</div>
+      <span class="tag ${w.state === 'OFFERED' ? 'c2' : 'c1'}">${w.state === 'OFFERED' ? (w.telegram ? (w.pending ? 'К отправке' : 'Предложено') : 'Позвонить') : 'Ожидает'}</span>${icon('next', 16)}`,
+              'listRow',
+              w.id,
+            ),
+          )
+          .join('') || empty('Добавьте клиента, который хочет получить свободное время.')
+      }</div></div>`;
+  }
+  function waitDetail(id) {
+    const w = db.waitlist.find((w) => w.id == id);
+    const offered = w.state === 'OFFERED';
+    openSheet(
+      'Лист ожидания',
+      `<div class="stack">
+      <div class="row">${avatar(w.name, w.id)}<div><h3>${esc(w.name)}</h3><small>${esc(w.phone)}</small></div></div>
+      <div class="summary">${line('Услуга', w.service) + line('Мастер', w.staff || 'Любой мастер') + line('Даты', shortDate(w.first) + ' – ' + shortDate(w.last)) + line('Время', w.start.slice(0, 5) + '–' + w.end.slice(0, 5))}</div>
+      ${offered ? `<div class="notice"><h3>${shortDate(w.offered.slice(0, 10))} · ${w.offered.slice(11, 16)}</h3>${esc(w.offeredStaff)}<small>${demo ? 'Демо без отправки сообщений.' : w.telegram ? 'Клиент может принять предложение в Telegram.' : 'Свяжитесь с клиентом по телефону.'} Подтверждайте только с согласия клиента.</small></div>` : ''}
+      <div role="alert" class="error"></div>
+      ${offered ? btn('take', 'Клиент согласен · записать', 'primary', id) + btn('skip', 'Ждать другое время', 'soft', id) : ''}
+      ${btn('stop', 'Убрать из листа ожидания', 'danger', id)}</div>`,
+    );
+  }
+  function newWait(id) {
+    const clients = db.clients.filter((c) => c.phone);
+    const items = db.services.filter((s) => s.active && s.staff.some((n) => staffByName(n)?.active));
+    if (!clients.length || !items.length)
+      return openSheet('Лист ожидания', empty('Нужны клиент с телефоном и активная услуга.'));
+    openSheet(
+      'Добавить в лист ожидания',
+      `<form class="stack" data-form="waitlist">
+      ${select('Клиент', 'clientId', (id ? '' : '<option value="" disabled selected>Выберите клиента</option>') + clients.map((c) => op(c.id, c.name + ' · ' + c.phone, c.id == id)).join(''))}
+      ${select('Услуга', 'service', items.map((s) => op(s.name, s.name + ' · ' + s.minutes + ' мин')).join(''))}
+      ${select('Мастер', 'staff', '')}
+      <div class="pair">${field('С даты', 'first', db.today, 'date', `min="${db.today}"`)}${field('По дату', 'last', add(db.today, 7), 'date', `min="${db.today}"`)}</div>
+      <div class="pair">${field('Не раньше', 'start', '10:00', 'time')}${field('Закончить до', 'end', '21:00', 'time')}</div>
+      ${check('Клиент согласен получать предложения об освободившемся времени', 'consent', false)}
+      ${submit('Добавить в лист ожидания')}</form>`,
+    );
+    const el = dialog.querySelector('form').elements;
+    el.service.onchange = () => {
+      el.staff.innerHTML =
+        op('*', 'Любой мастер') +
+        items
+          .find((x) => x.name === el.service.value)
+          .staff.filter((n) => staffByName(n)?.active)
+          .map((n) => op(n, n))
+          .join('');
+    };
+    el.service.onchange();
+    el.first.onchange = () => {
+      if (el.first.value > el.last.value) el.last.value = el.first.value;
+    };
+  }
+  const notificationText = (id) =>
+    demo
+      ? 'Демо без отправки сообщений.'
+      : customer(id)?.telegram
+        ? 'Бот уведомит клиента в Telegram.'
+        : 'Клиент без Telegram. Свяжитесь с ним по телефону.';
+
   function header() {
     const count = pending().length;
+    const offers = db.waitlist.filter((w) => w.state === 'OFFERED' && w.last >= db.today).length;
     sidebar.innerHTML = `<div class="logo"><img src="mark.svg" alt="">Luna <em>AI</em></div>
     <div class="studio">${icon('studio')}<strong>${esc(db.settings.title)}</strong></div>
     <nav>${Object.entries(nav)
       .map(
         ([id, name], i) =>
-          (i === 0 ? '<h6>Рабочее место</h6>' : i === 3 ? '<h6>Управление</h6>' : '') +
+          (i === 0 ? '<h6>Рабочее место</h6>' : i === 4 ? '<h6>Управление</h6>' : '') +
           btn(
             'nav',
-            icon(id) + name + (id === 'inbox' && count ? `<b class="badge">${count}</b>` : ''),
+            icon(id) +
+              name +
+              (id === 'queue' && offers ? `<b class="badge">${offers}</b>` : '') +
+              (id === 'inbox' && count ? `<b class="badge">${count}</b>` : ''),
             page === id ? 'selected' : '',
             id,
           ),
@@ -173,12 +462,15 @@
     <div class="owner">${avatar('Администратор', 3)}<div><strong>Администратор</strong><small>${demo ? 'Демо-режим' : 'Владелец'}</small></div>${demo ? btn('reset', icon('refresh'), 'round', '', 'Сбросить демо') : btn('logout', icon('logout'), 'round', '', 'Выйти')}</div>`;
     const actions = {
       calendar: ['new', 'Новая запись'],
+      queue: ['newWait', 'Добавить в лист'],
+      clients: ['profile', 'Добавить клиента'],
       team: ['staff', 'Добавить мастера'],
       service: ['service', 'Добавить услугу'],
     };
     const act = actions[page];
     main.innerHTML = `<header>${btn('menu', icon('menu', 23), 'round burger', '', 'Меню')}<img class="mobileMark" src="mark.svg" alt="Luna AI"><h1>${nav[page]}</h1>
     <div class="headerRight"><span class="zone" title="Время студии">${icon('clock', 16)}${esc(db.now)} · ${esc(db.zone === 'Europe/Moscow' ? 'Москва' : db.zone)}</span>
+    ${page === 'calendar' ? btn('reminder', icon('clock', 17) + '<span>Напоминания</span>', 'soft remindBtn', '', 'Напоминания') : ''}
     ${btn('nav', icon('bell', 20) + (count ? '<i></i>' : ''), 'round alert', 'inbox', 'Заявки')}
     ${act ? btn(act[0], icon('plus') + `<span>${act[1]}</span>`, 'primary add', '', act[1]) : ''}</div></header>
     <section id="body"></section>`;
@@ -207,10 +499,7 @@
     );
     const load = people.map((p) => {
       const available = list.reduce((sum, d) => {
-        const interval = shift(p, d);
-        if (interval === '-') return sum;
-        const [a, b] = interval.split('-');
-        return sum + minutes(b) - minutes(a);
+        return sum + workDay(p, d, db.rules).free.reduce((n, [a, b]) => n + b - a, 0);
       }, 0);
       const own = rows.filter((v) => v.staff === p.name);
       const used = own.reduce((s, v) => s + v.minutes, 0);
@@ -223,7 +512,7 @@
       };
     });
     const total = (name) => load.reduce((sum, o) => sum + o[name], 0);
-    const value = rows.reduce((n, r) => n + (r.price || 0), 0);
+    const value = rows.reduce((n, r) => n + due(r), 0);
     const values = [
       visits.filter(live).length,
       visits.filter(waiting).length,
@@ -311,12 +600,10 @@
         const list = events.filter((v) => (p.unknown ? !staffByName(v.staff) : v.staff === p.name));
         const index = Math.max(0, db.staff.indexOf(p));
         const work = shift(p, day);
-        const [start, stop] = work === '-' ? [600, 600] : work.split('-').map(minutes);
         return `<div class="lane c${index % 5}"><div class="head">${avatar(p.name, index)}
-        <div><strong>${esc(p.name)}</strong><small>${p.unknown ? 'Нужно назначить' : work === '-' ? 'Выходной' : work.replace('-', ' – ')}</small></div>
+        <div><strong>${esc(p.name)}</strong><small>${p.unknown ? 'Нужно назначить' : work === '-' ? kinds[workDay(p, day, db.rules).closed] || 'Выходной' : work.replace('-', ' – ')}</small></div>
         <span class="counter">${list.length}</span></div>
-        <div class="hours">${!p.unknown ? `<div class="off" style="height:calc(var(--hour)*${(start - 600) / 60})"></div><div class="off" style="bottom:0;height:calc(var(--hour)*${(1260 - stop) / 60})"></div>` : ''}
-        ${!p.unknown && work !== '-' && day >= db.today ? `<button type="button" tabindex="-1" aria-label="Добавить запись" class="slot" data-act="slot" data-id="${esc(p.name)}" style="top:calc(var(--hour)*${(start - 600) / 60});height:calc(var(--hour)*${(stop - start) / 60})"></button>` : ''}
+        <div class="hours">${p.unknown ? '' : blocks(p, day)}
         ${track(list)}</div></div>`;
       })
       .join('')}
@@ -364,7 +651,7 @@
     for (const row of data.rows) {
       const item = grouped.get(row.service) || { count: 0, value: 0 };
       item.count++;
-      item.value += row.price || 0;
+      item.value += due(row);
       grouped.set(row.service, item);
     }
     return `<div class="cards analytics"><div class="panel stack"><h2>Загрузка мастеров</h2>${bars || empty('Нет мастеров')}
@@ -378,7 +665,7 @@
         )
         .join('') || empty('Нет подтверждённых записей')
     }
-    <p>Сумма по подтверждённым визитам до скидок и доплат. Оплата не отслеживается. Старые записи без цены не входят в сумму.</p></div></div>`;
+    <p>Сумма по подтверждённым визитам с учётом скидок. Старые записи без цены не входят в сумму.</p></div></div>`;
   }
   function calendar() {
     const list = period(),
@@ -386,7 +673,11 @@
     return (
       stats(list, data.values) +
       toolbar(list) +
-      (page === 'chart' ? analytics(data) : mode === 'day' ? timeline(data) : grid(list, data)) +
+      (page === 'chart'
+        ? finance(data, list) + analytics(data)
+        : mode === 'day'
+          ? timeline(data)
+          : grid(list, data)) +
       (page === 'calendar'
         ? '<div class="legend"><span>Подтверждено</span><span>Ждёт ответа</span><span>Вне смены</span></div>'
         : '')
@@ -498,6 +789,7 @@
     const pages = {
       calendar,
       chart: calendar,
+      queue: queueView,
       team,
       service: services,
       ai,
@@ -534,13 +826,21 @@
       ['Услуга', v.service],
       ['Длительность', v.minutes + ' мин'],
       ['Стоимость', quote(v)],
+      ...(v.discount ? [['Скидка', rub(v.discount)]] : []),
+      ...(confirmed(v)
+        ? [
+            ['К оплате', rub(due(v))],
+            ['Получено', rub(paid(v))],
+          ]
+        : []),
     ]
       .map(([k, x]) => `<div>${k}<strong>${esc(x)}</strong></div>`)
       .join('')}</div>
+    ${!v.replacedBy && (confirmed(v) || paid(v) > 0) ? btn('payment', icon('rub', 16) + 'Оплата и скидка', 'soft', v.id) : ''}
     ${v.originalId ? btn('visit', 'Исходная запись № ' + v.originalId, 'soft', v.originalId) : ''}
     ${v.replacedBy ? btn('visit', 'Новая запись № ' + v.replacedBy, 'soft', v.replacedBy) : ''}
     ${v.pendingDelivery ? '<p>Уведомление в очереди отправки.</p>' : ''}
-    ${active ? `<p>${demo ? 'В демо уведомления не отправляются.' : 'Бот уведомит клиента в Telegram.'}</p>` : ''}
+    ${active ? `<p>${notificationText(v.clientId)}</p>` : ''}
     <div class="error" role="alert"></div>${active}</div>`,
     );
   }
@@ -551,6 +851,9 @@
       'Карточка клиента',
       `<div class="stack"><div class="row">${avatar(c.name)}
     <div><h3>${esc(c.name)}</h3><small>${esc(c.phone || 'Телефон не указан')}</small></div></div>
+    <div class="summary">${line('Связь', c.telegram ? 'Telegram' : 'Телефон')}${c.preferences ? line('Предпочтения', c.preferences) : ''}${c.notes ? line('Заметки', c.notes) : ''}</div>
+    ${btn('profile', 'Изменить данные', 'soft', id)}
+    ${c.phone ? btn('newWait', 'В лист ожидания', 'soft', id) : ''}
     ${btn('fromClient', icon('plus') + 'Новая запись', 'primary', id)}
     <h3>История записей</h3><div class="list">${items.map(visitRow).join('') || empty('Записей пока нет')}</div></div>`,
     );
@@ -562,6 +865,7 @@
       `<form class="stack" data-form="staff">
     ${field('Имя мастера', 'name', p.name, 'text', name ? 'readonly' : 'maxlength="60"')}
     ${check('Доступен для записи', 'active', p.active)}
+    ${name ? rulesFor(name) : ''}
     <h3>Еженедельные смены</h3><p>Время студии, с 10:00 до 21:00. Сними отметку для выходного.</p>
     <div>${p.week
       .map((w, i) => {
@@ -601,7 +905,7 @@
         'Запись недоступна',
         empty(
           !db.clients.length
-            ? 'Сначала клиенту нужно написать боту в Telegram.'
+            ? 'Сначала добавьте клиента в разделе «Клиенты».'
             : 'Проверь, что услуга активна и ей назначен мастер.',
         ),
       );
@@ -617,7 +921,7 @@
       old
         ? `<h3>${esc(old.name)}</h3><p>${esc(old.service)} · ${fmt(old.date)} в ${old.time}<br>Прежнее время освободится после переноса.</p>`
         : select(
-            'Клиент Telegram',
+            'Клиент',
             'clientId',
             (c ? '' : '<option disabled selected value="">Выберите клиента</option>') +
               db.clients.map((x) => op(x.id, x.name + ' · ' + (x.phone || '№ ' + x.id), x === c)).join(''),
@@ -634,7 +938,7 @@
     <div class="pair">${field('Дата', 'date', d, 'date', `min="${db.today}" max="9999-12-31"`)}
       ${field('Время', 'time', hour || old?.time || '10:00', 'time', 'min="10:00" max="20:59"')}</div>
     <div id="slots"></div>
-    <p>${demo ? 'Изменения действуют до перезагрузки демо.' : 'Запись сразу подтвердится. Бот отправит клиенту уведомление.'}</p>
+    <p id="contactNote">Запись сразу подтвердится. ${old || c ? notificationText(old?.clientId || c.id) : ''}</p>
     ${submit(old ? 'Перенести' : 'Создать запись')}</form>`,
     );
     const form = dialog.querySelector('form'),
@@ -655,10 +959,9 @@
         date = el.date.value;
       const length = old?.minutes || db.services.find((s) => s.name === el.service.value).minutes;
       const work = shift(staffByName(staff), date);
-      const [a, b] = work === '-' ? [0, 0] : work.split('-').map(minutes);
+      const windows = workDay(staffByName(staff), date, db.rules);
       const free = (t) =>
-        t >= a &&
-        t + length <= b &&
+        windows.fits(t, length) &&
         date + time(t) > db.today + db.now &&
         !db.visits.some(
           (v) =>
@@ -669,12 +972,15 @@
             t < minutes(end(v)) &&
             t + length > minutes(v.time),
         );
-      const options = range(22)
-        .map((i) => 600 + i * 30)
-        .filter(free);
+      const starts = new Set(range(22).map((i) => 600 + i * 30));
+      windows.free.forEach(([t]) => starts.add(t));
+      db.visits
+        .filter((v) => v.date === date && confirmed(v) && (!v.staff || v.staff === staff))
+        .forEach((v) => starts.add(minutes(end(v))));
+      const options = [...starts].sort((a, b) => a - b).filter(free);
       if (!hour && !old && !free(minutes(el.time.value)) && options.length) el.time.value = time(options[0]);
       $('#slots').innerHTML =
-        `<small>${work === '-' ? 'Выходной' : work + ' · ' + length + ' мин'} · ${options.length ? 'Свободное время с шагом 30 мин' : 'Нет вариантов с шагом 30 мин'}</small>
+        `<small>${work === '-' ? 'Выходной' : work + ' · ' + length + ' мин'} · ${options.length ? 'Свободное время' : 'Нет свободного времени'}</small>
       <div class="slots">${options.map((t) => btn('time', time(t), 'soft', time(t))).join('')}</div>`;
     }
     form.onchange = (e) => {
@@ -682,6 +988,7 @@
         const x = db.clients.find((c) => c.id == el.clientId.value);
         el.name.value = x.name;
         el.phone.value = x.phone;
+        $('#contactNote').textContent = 'Запись сразу подтвердится. ' + notificationText(x.id);
       }
       if (e.target.name === 'service') setStaff(el.staff.value);
       if (['date', 'service', 'staff'].includes(e.target.name)) slots();
@@ -698,8 +1005,11 @@
     scope.setAttribute('aria-busy', 'true');
     try {
       const payload = { ...values, revision: db.revision };
-      if (demo) demo.save(path, payload);
-      else await request('/api/' + path, payload);
+      if (demo) info = demo.save(path, payload) || info;
+      else {
+        const response = await request('/api/' + path, payload);
+        if (path === 'waitlist') info = (await response.json()).message;
+      }
       if (dialog.open) dialog.close();
       if (values.date) {
         day = values.date;
@@ -726,6 +1036,40 @@
       obj = Object.fromEntries(data),
       id = Number(f.dataset.id) || null;
     switch (f.dataset.form) {
+      case 'clients':
+        return save('clients', { id, ...obj }, 'Карточка сохранена');
+      case 'rules':
+        return save('rules', obj, 'Изменение внесено в график');
+      case 'reminders':
+        return save('reminders', { minutes: +obj.minutes }, 'Напоминания обновлены');
+      case 'waitlist':
+        return save(
+          'waitlist',
+          {
+            ...obj,
+            clientId: +obj.clientId,
+            staff: obj.staff === '*' ? null : obj.staff,
+            consent: data.has('consent'),
+          },
+          'Клиент в листе ожидания',
+        );
+      case 'payments': {
+        const v = visitById(id);
+        return save(
+          'payments',
+          {
+            id,
+            price: +obj.price,
+            oldPrice: v.finalPrice ?? v.price ?? null,
+            oldDiscount: v.discount || 0,
+            discount: +obj.discount,
+            lastPayment: ledger(v).at(-1)?.id || 0,
+            amount: obj.operation === 'terms' ? 0 : (obj.operation === 'refund' ? -1 : 1) * Number(obj.amount),
+            method: obj.method,
+          },
+          'Расчёты сохранены',
+        );
+      }
       case 'settings':
         return save('settings', { ...obj, assistant: data.has('assistant') }, 'Настройки обновлены');
       case 'services':
@@ -788,6 +1132,33 @@
     if (!b || saving) return;
     const { act, id } = b.dataset;
     switch (act) {
+      case 'profile':
+        return profile(id);
+      case 'newWait':
+        return newWait(id);
+      case 'waitDetail':
+        return waitDetail(id);
+      case 'take':
+      case 'skip':
+      case 'stop': {
+        const w = db.waitlist.find((w) => w.id == id);
+        return save(
+          'waitlist',
+          { id: w.id, sourceId: w.sourceId, action: act, consent: false },
+          'Лист ожидания обновлён',
+        );
+      }
+      case 'payment':
+        return payment(visitById(id));
+      case 'reminder':
+        return reminder();
+      case 'lead':
+        dialog.querySelector('[name=minutes]').value = id;
+        return;
+      case 'addRule':
+        return editRule(id);
+      case 'removeRule':
+        return save('rules', { id: +id }, 'График обновлён');
       case 'menu':
         return document.body.classList.toggle('menuOpen');
       case 'close':
@@ -852,7 +1223,7 @@
           act === 'cancel' ? 'Отменить запись?' : 'Отклонить заявку?',
           `<div class="stack">
         <h3>${esc(v.name)}</h3><p>${fmt(v.date)} · ${v.time} · ${esc(v.service)}</p>
-        <p>${demo ? 'Изменится только демо.' : 'Бот уведомит клиента в Telegram.'}</p>
+        <p>${notificationText(v.clientId)}</p>
         <div class="error" role="alert"></div>${btn('decide', act === 'cancel' ? 'Да, отменить' : 'Да, отклонить', 'danger', id)}${btn('visit', 'Назад', 'soft', id)}</div>`,
         );
         break;

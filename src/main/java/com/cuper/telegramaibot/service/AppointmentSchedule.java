@@ -21,8 +21,10 @@ public class AppointmentSchedule {
     private final SpecialistRepository staff;
     private final Clock clock;
     private final StudioCatalog catalog;
+    private final WorkCalendar work;
 
-    public AppointmentSchedule(BookingRequestRepository requests, SpecialistRepository staff, Clock clock, StudioCatalog catalog) {
+    public AppointmentSchedule(BookingRequestRepository requests, SpecialistRepository staff, Clock clock, StudioCatalog catalog, WorkCalendar work) {
+        this.work = work;
         this.requests = requests;
         this.staff = staff;
         this.clock = clock;
@@ -37,13 +39,15 @@ public class AppointmentSchedule {
         return candidates.stream().sorted(Comparator.comparingInt(person -> names.indexOf(person.getName()))).toList();
     }
 
-    private Optional<String> available(List<Specialist> names, List<BookingRequest> busy,
+    private Optional<String> available(Map<String,List<WorkCalendar.Window>> windows, List<BookingRequest> busy,
                                        LocalDateTime start, int minutes, Long original) {
         LocalDateTime end = start.plusMinutes(minutes);
         if (!start.isAfter(LocalDateTime.now(clock)) || start.toLocalTime().isBefore(OPEN)
                 || end.isAfter(start.toLocalDate().atTime(CLOSE))) return Optional.empty();
         // Old confirmed visits have no staff allocation. Conservatively block the interval.
-        return names.stream().filter(person -> person.works(start, minutes)).map(Specialist::getName)
+        return windows.entrySet().stream()
+                .filter(p -> p.getValue().stream().anyMatch(w -> w.fits(start.toLocalTime(), minutes)))
+                .map(Map.Entry::getKey)
                 .filter(name -> busy.stream().noneMatch(other ->
                 !other.getId().equals(original)
                         && (other.getSpecialist() == null || other.getSpecialist().equals(name))
@@ -79,7 +83,8 @@ public class AppointmentSchedule {
         // start of each such gap so a procedure that fits exactly is still offered.
         var starts = new TreeSet<LocalTime>();
         for (LocalTime time = OPEN; time.isBefore(CLOSE); time = time.plusMinutes(30)) starts.add(time);
-        for (var person : names) person.shiftStart(day).ifPresent(starts::add);
+        var windows = work.forDay(names, day);
+        windows.values().forEach(list -> list.forEach(window -> starts.add(window.start())));
         for (var r : busy) {
             if (r.getSpecialist() == null || names.stream().anyMatch(p -> p.getName().equals(r.getSpecialist()))) {
                 starts.add(r.start().plusMinutes(r.duration()).toLocalTime());
@@ -90,14 +95,14 @@ public class AppointmentSchedule {
             }
         }
         for (LocalTime time : starts) {
-            if (!omitted.contains(time) && available(names, busy, day.atTime(time), minutes,
+            if (!omitted.contains(time) && available(windows, busy, day.atTime(time), minutes,
                     draft.getOriginalId()).isPresent()) slots.add(time);
         }
         return slots;
     }
 
     public boolean canRequest(BookingDraft draft, LocalTime time) {
-        return available(candidates(draft.getService(), draft.getSpecialist(), false),
+        return available(work.forDay(candidates(draft.getService(), draft.getSpecialist(), false), draft.getDesiredDate()),
                 requests.findByDesiredDateAndStatus(draft.getDesiredDate(), CONFIRMED),
                 draft.getDesiredDate().atTime(time), duration(draft),
                 draft.getOriginalId()).isPresent();
@@ -110,7 +115,7 @@ public class AppointmentSchedule {
         if (names.isEmpty()) return Optional.empty();
         // Serialize decisions for a given specialist, including days with no appointments yet.
         // Lock in consistent order, then re-read the calendar under READ COMMITTED.
-        return available(names, requests.findByDesiredDateAndStatus(request.getDesiredDate(), CONFIRMED),
+        return available(work.forDay(names, request.getDesiredDate()), requests.findByDesiredDateAndStatus(request.getDesiredDate(), CONFIRMED),
                 request.start(), request.duration(), request.getOriginalId());
     }
 }
