@@ -12,16 +12,37 @@ public class BookingCallbackHandler {
 
     private final BookingRequestService bookingRequestService;
     private final TelegramClient telegramClient;
+    private final RebookingService rebooking;
+    private final TelegramMessageSender sender;
 
     @Value("${telegram.admin-chat-id}")
     private Long adminChatId;
 
-    public BookingCallbackHandler(BookingRequestService bookingRequestService, TelegramClient telegramClient) {
+    public BookingCallbackHandler(BookingRequestService bookingRequestService, TelegramClient telegramClient,
+                                  RebookingService rebooking, TelegramMessageSender sender) {
+        this.rebooking = rebooking;
+        this.sender = sender;
         this.bookingRequestService = bookingRequestService;
         this.telegramClient = telegramClient;
     }
 
+    public static boolean isRetry(CallbackQuery query) {
+        return query.getData() != null && query.getData().startsWith("retry:") && query.getFrom() != null;
+    }
+
     public void handle(CallbackQuery callbackQuery) {
+        if (isRetry(callbackQuery)) {
+            Long actor = callbackQuery.getFrom().getId();
+            if (callbackQuery.getMessage() == null || !actor.equals(callbackQuery.getMessage().getChatId())) {
+                answerCallback(callbackQuery.getId(), "Откройте личный чат с ботом.", true);
+                return;
+            }
+            var result = rebooking.choose(actor, callbackQuery.getData());
+            boolean alert = result.keyboard() == null;
+            answerCallback(callbackQuery.getId(), alert ? result.text() : "Выбор принят", alert);
+            if (!alert) sender.send(actor, result.text(), result.keyboard());
+            return;
+        }
 
         // Проверяем, что кнопку нажал администратор
         if (!adminChatId.equals(callbackQuery.getFrom().getId())) {
