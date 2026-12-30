@@ -44,7 +44,7 @@ public class VisitReminders {
             var row = requests.findLockedById(id).orElse(null);
             if (row == null || row.getRemindAt() == null || row.getRemindAt().isAfter(clock.instant())
                     || row.getNotifyAt() != null) return null;
-            if (row.getStatus() != CONFIRMED || !row.start().isAfter(LocalDateTime.now(clock))) {
+            if (row.getUser().getTelegramId() == null || row.getStatus() != CONFIRMED || !row.start().isAfter(LocalDateTime.now(clock))) {
                 row.setRemindAt(null);
                 return null;
             }
@@ -58,7 +58,7 @@ public class VisitReminders {
         if (telegram.send(visit.getUser().getTelegramId(), text)) {
             tx.executeWithoutResult(s -> requests.findLockedById(id)
                     .filter(row -> Objects.equals(row.getRemindAt(), lease))
-                    .ifPresent(row -> row.setRemindAt(null)));
+                    .ifPresent(BookingRequest::finishReminder));
         }
     }
 }

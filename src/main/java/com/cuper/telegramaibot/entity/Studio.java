@@ -7,6 +7,9 @@ import jakarta.persistence.*;
 public class Studio {
     @Id private Long id = 1L;
     private long revision;
+    private Integer reminderMinutes;
+    public int getReminderMinutes() { return reminderMinutes == null ? 1440 : reminderMinutes; }
+    public void setReminderMinutes(int minutes) { reminderMinutes = minutes; }
     private String title = "Luna Nail Studio";
     private boolean assistant = true;
     @Column(length = 500)

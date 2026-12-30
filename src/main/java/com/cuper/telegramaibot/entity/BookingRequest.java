@@ -51,6 +51,29 @@ public class BookingRequest {
     private Integer quotedPrice;
     private Boolean quotedStartingAt;
     private Boolean cancelledByStudio;
+    private Long billingId;
+    private Integer discountRub;
+    private Integer finalPrice;
+    private Boolean reminded;
+
+    public long account() { return billingId == null ? id : billingId; }
+    public int discount() { return discountRub == null ? 0 : discountRub; }
+    public Integer price() { return finalPrice == null ? quotedPrice : finalPrice; }
+    public void setTerms(int price, int discount) { finalPrice = price; discountRub = discount; }
+    public void carryTerms(BookingRequest source) {
+        billingId = source.account();
+        discountRub = source.discountRub;
+        finalPrice = source.finalPrice;
+    }
+    public boolean wasReminded() { return Boolean.TRUE.equals(reminded); }
+    public void finishReminder() { remindAt = null; reminded = true; }
+
+    public void planReminder(int minutes, java.time.Clock clock) {
+        remindAt = null;
+        if (minutes <= 0 || wasReminded() || user.getTelegramId() == null) return;
+        var due = start().atZone(clock.getZone()).toInstant().minusSeconds(minutes * 60L);
+        if (due.isAfter(clock.instant())) remindAt = due;
+    }
 
     public void quote(Offering service) {
         durationMinutes = service.getMinutes();

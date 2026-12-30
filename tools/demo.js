@@ -124,7 +124,49 @@ window.lunaDemo = (() => {
         );
       }
     }
+    const rules = [
+      { id: 1, staff: names[0], first: date(0), last: date(0), kind: 'LUNCH', start: '13:30', end: '14:30' },
+    ];
+    clients.forEach((c, i) => {
+      c.telegram = i !== 21;
+      c.notes = '';
+      c.preferences = '';
+    });
+    clients[0].preferences = 'Предпочитает первую половину дня';
+    const waitlist = [19, 20, 21].map((i, j) => ({
+      id: j + 1,
+      clientId: i + 1,
+      name: clients[i].name,
+      phone: clients[i].phone,
+      telegram: clients[i].telegram,
+      service: services[j === 0 ? 2 : 1].name,
+      staff: names[j],
+      state: 'WAITING',
+      first: date(0),
+      last: date(7),
+      start: '14:00',
+      end: '19:00',
+    }));
+    const payments = [];
+    for (const v of visits
+      .filter((v) => v.status === ok && v.date + time(min(v.time) + v.minutes) <= date(0) + '13:18')
+      .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))) {
+      v.discount = v.id % 5 === 0 ? 200 : 0;
+      payments.push({
+        id: payments.length + 1,
+        account: v.id,
+        visitId: v.id,
+        date: v.date,
+        time: time(min(v.time) + v.minutes),
+        method: ['CARD', 'CASH', 'TRANSFER'][v.id % 3],
+        amount: v.price - v.discount,
+      });
+    }
     return {
+      rules,
+      waitlist,
+      payments,
+      reminderMinutes: 1440,
       today: date(0),
       now: '13:18',
       zone: 'Europe/Moscow',
@@ -150,13 +192,191 @@ window.lunaDemo = (() => {
   }
   const upcoming = (v) => v.date + v.time > state.today + state.now;
   function fits(p, v) {
-    const w = p.week[(new Date(v.date + 'T12:00').getDay() + 6) % 7];
-    return p.active && w !== '-' && v.time >= w.slice(0, 5) && min(v.time) + v.minutes <= min(w.slice(6));
+    return workDay(p, v.date, state.rules).fits(min(v.time), v.minutes);
   }
+
+  const canFit = (date, staff, t, duration, user) =>
+    date + time(t) > state.today + state.now &&
+    workDay(
+      state.staff.find((p) => p.name === staff),
+      date,
+      state.rules,
+    ).fits(t, duration) &&
+    !state.visits.some(
+      (v) =>
+        v.status === ok &&
+        (v.staff === staff || v.clientId === user) &&
+        v.date === date &&
+        t < min(v.time) + v.minutes &&
+        min(v.time) < t + duration,
+    );
+  function offeredTimeAvailable(w) {
+    const service = state.services.find(
+      (s) => s.name === w.service && s.active && s.staff.includes(w.offeredStaff),
+    );
+    return (
+      service &&
+      service.price === w.price &&
+      service.startingAt === w.startingAt &&
+      service.minutes === w.minutes &&
+      canFit(w.offered.slice(0, 10), w.offeredStaff, min(w.offered.slice(11, 16)), w.minutes, w.clientId)
+    );
+  }
+  function refreshOffers() {
+    for (const w of state.waitlist) {
+      if (w.state === 'OFFERED' && !offeredTimeAvailable(w))
+        Object.assign(w, { state: 'WAITING', offered: null, offeredStaff: null, sourceId: null });
+    }
+  }
+  function release(old) {
+    refreshOffers();
+    const offered = new Set();
+    for (const w of state.waitlist) {
+      if (offered.has(w.clientId)) continue;
+      if (
+        w.state !== 'WAITING' ||
+        w.clientId === old.clientId ||
+        (w.staff && w.staff !== old.staff) ||
+        old.date < w.first ||
+        old.date > w.last
+      )
+        continue;
+      const s = state.services.find((s) => s.name === w.service && s.active && s.staff.includes(old.staff));
+      if (!s) continue;
+      const first = Math.max(min(old.time), min(w.start)),
+        limit = Math.min(min(w.end), min(old.time) + old.minutes);
+      for (let t = first; t + s.minutes <= limit; t++) {
+        if (!canFit(old.date, old.staff, t, s.minutes, w.clientId)) continue;
+        Object.assign(w, {
+          state: 'OFFERED',
+          offered: old.date + 'T' + time(t),
+          sourceId: old.id,
+          offeredStaff: old.staff,
+          price: s.price,
+          minutes: s.minutes,
+          startingAt: s.startingAt,
+        });
+        offered.add(w.clientId);
+        break;
+      }
+    }
+  }
+  function business(path, x) {
+    if (path === 'clients') {
+      require(x.name.trim() &&
+        ((!x.phone && state.clients.find((c) => c.id === x.id)?.telegram) ||
+          (/^\+?[\d ()-]+$/.test(x.phone) &&
+            /^\d{7,15}$/.test(x.phone.replace(/\D/g, '')))), 'Проверьте имя и телефон.');
+      if (x.id)
+        Object.assign(
+          state.clients.find((c) => c.id === x.id),
+          x,
+        );
+      else state.clients.unshift({ ...x, id: state.clients.length + 1, telegram: false });
+    }
+    if (path === 'rules') {
+      const old = state.rules;
+      const staff = x.id ? old.find((r) => r.id === x.id).staff : x.staff;
+      if (!x.id) {
+        require(x.first <= x.last &&
+          (!x.start ||
+            (x.start >= '10:00' && x.end <= '21:00' && x.start < x.end)), 'Проверьте даты и время смены.');
+        const group = (k) => (['OFF', 'VACATION', 'SICK'].includes(k) ? 'off' : k);
+        require(['BUFFER', 'LUNCH'].includes(x.kind) ||
+          !old.some(
+            (r) => r.staff === staff && r.first <= x.last && r.last >= x.first && group(r.kind) === group(x.kind),
+          ), 'Период пересекается с другим изменением.');
+      }
+      state.rules = x.id
+        ? old.filter((r) => r.id !== x.id)
+        : [...old, { ...x, id: Math.max(0, ...old.map((r) => r.id)) + 1 }];
+      const conflict = state.visits.find(
+        (v) =>
+          v.staff === staff &&
+          v.status === ok &&
+          v.date + time(min(v.time) + v.minutes) > state.today + state.now &&
+          !fits(
+            state.staff.find((p) => p.name === staff),
+            v,
+          ),
+      );
+      if (conflict) {
+        state.rules = old;
+        throw Error('Сначала перенесите запись №' + conflict.id + ' в ' + conflict.time + '.');
+      }
+    }
+    if (path === 'reminders') state.reminderMinutes = x.minutes;
+    if (path === 'payments') {
+      const v = state.visits.find((v) => v.id === x.id);
+      const account = v.account || v.id;
+      const net = state.payments.filter((p) => p.account === account).reduce((s, p) => s + p.amount, 0) + x.amount;
+      require(x.price >= v.price &&
+        x.discount <= x.price &&
+        net >= 0 &&
+        net <= x.price - x.discount, 'Проверьте сумму, скидку и остаток.');
+      v.finalPrice = x.price;
+      v.discount = x.discount;
+      if (x.amount)
+        state.payments.push({
+          id: state.payments.length + 1,
+          visitId: v.id,
+          account,
+          date: state.today,
+          time: state.now,
+          amount: x.amount,
+          method: x.method,
+        });
+    }
+    if (path === 'waitlist') {
+      if (x.id) {
+        const w = state.waitlist.find((w) => w.id === x.id);
+        if (x.action === 'take') {
+          const date = w.offered.slice(0, 10),
+            time = w.offered.slice(11, 16);
+          require(offeredTimeAvailable(w), 'Время или условия изменились.');
+          book({
+            action: 'create',
+            staff: w.offeredStaff,
+            date,
+            time,
+            clientId: w.clientId,
+            name: w.name,
+            phone: w.phone,
+            service: w.service,
+          });
+          w.state = 'BOOKED';
+          return 'Запись подтверждена';
+        }
+        w.state = x.action === 'stop' ? 'CLOSED' : 'WAITING';
+        w.offered = null;
+        w.offeredStaff = null;
+      } else {
+        const c = state.clients.find((c) => c.id === x.clientId);
+        require(x.consent, 'Требуется согласие клиента.');
+        require(x.first <= x.last &&
+          x.start >= '10:00' &&
+          x.end <= '21:00' &&
+          min(x.end) - min(x.start) >=
+            state.services.find((s) => s.name === x.service)
+              .minutes, 'Проверьте период ожидания и длительность услуги.');
+        state.waitlist.push({
+          ...x,
+          id: state.waitlist.length + 1,
+          state: 'WAITING',
+          name: c.name,
+          phone: c.phone,
+          telegram: c.telegram,
+        });
+      }
+    }
+    state.revision++;
+  }
+
   function book(x) {
     const old = state.visits.find((v) => v.id === x.id);
     if (x.action === 'reject' || x.action === 'cancel') {
       old.status = 'CANCELLED';
+      if (x.action === 'cancel') release(old);
       return;
     }
     const s = state.services.find((s) => s.name === (old?.service || x.service));
@@ -175,6 +395,9 @@ window.lunaDemo = (() => {
             minutes: old?.minutes || s.minutes,
             price: old?.price ?? s.price,
             originalId: old?.id,
+            account: old?.account || old?.id,
+            discount: old?.discount,
+            finalPrice: old?.finalPrice,
           };
     require(/^\+?[\d ()-]+$/.test(v.phone) &&
       /^\d{10,15}$/.test(v.phone.replace(/\D/g, '')), 'Проверьте телефон.');
@@ -203,6 +426,7 @@ window.lunaDemo = (() => {
         old.replacedBy = v.id;
       }
       state.visits.unshift(v);
+      if (old) release(old);
       Object.assign(
         state.clients.find((c) => c.id === v.clientId),
         { name: v.name, phone: v.phone },
@@ -210,6 +434,7 @@ window.lunaDemo = (() => {
     }
   }
   function save(path, x) {
+    if (['payments', 'rules', 'clients', 'reminders', 'waitlist'].includes(path)) return business(path, x);
     if (path === 'visits') return book(x);
     if (path === 'settings') state.settings = x;
     else {
@@ -238,5 +463,12 @@ window.lunaDemo = (() => {
     }
     state.revision++;
   }
-  return { get: () => structuredClone(state), save, reset: () => (state = seed()) };
+  return {
+    get: () => {
+      refreshOffers();
+      return structuredClone(state);
+    },
+    save,
+    reset: () => (state = seed()),
+  };
 })();

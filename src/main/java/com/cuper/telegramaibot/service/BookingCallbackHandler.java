@@ -14,27 +14,40 @@ public class BookingCallbackHandler {
     private final TelegramClient telegramClient;
     private final RebookingService rebooking;
     private final TelegramMessageSender sender;
+    private final WaitlistService waitlist;
 
     @Value("${telegram.admin-chat-id}")
     private Long adminChatId;
 
     public BookingCallbackHandler(BookingRequestService bookingRequestService, TelegramClient telegramClient,
-                                  RebookingService rebooking, TelegramMessageSender sender) {
+                                  RebookingService rebooking, TelegramMessageSender sender, WaitlistService waitlist) {
+        this.waitlist = waitlist;
         this.rebooking = rebooking;
         this.sender = sender;
         this.bookingRequestService = bookingRequestService;
         this.telegramClient = telegramClient;
     }
 
-    public static boolean isRetry(CallbackQuery query) {
-        return query.getData() != null && query.getData().startsWith("retry:") && query.getFrom() != null;
+    public static boolean isCustomerAction(CallbackQuery query) {
+        return query.getData() != null && (query.getData().startsWith("retry:") || query.getData().startsWith("wait:")) && query.getFrom() != null;
     }
 
     public void handle(CallbackQuery callbackQuery) {
-        if (isRetry(callbackQuery)) {
+        if (isCustomerAction(callbackQuery)) {
             Long actor = callbackQuery.getFrom().getId();
             if (callbackQuery.getMessage() == null || !actor.equals(callbackQuery.getMessage().getChatId())) {
                 answerCallback(callbackQuery.getId(), "Откройте личный чат с ботом.", true);
+                return;
+            }
+            if (callbackQuery.getData().startsWith("wait:")) {
+                String[] parts = callbackQuery.getData().split(":");
+                try {
+                    if (parts.length != 4) throw new IllegalArgumentException();
+                    String answer = waitlist.decide(actor, Long.parseLong(parts[1]), Long.parseLong(parts[2]), parts[3]);
+                    answerCallback(callbackQuery.getId(), answer, true);
+                } catch (IllegalArgumentException ex) {
+                    answerCallback(callbackQuery.getId(), "Проверьте актуальность предложения.", true);
+                }
                 return;
             }
             var result = rebooking.choose(actor, callbackQuery.getData());
