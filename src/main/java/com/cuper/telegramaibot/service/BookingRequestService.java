@@ -24,6 +24,7 @@ import static com.cuper.telegramaibot.entity.BookingRequest.BookingStatus.*;
 
 @Service
 public class BookingRequestService {
+    private final StaffJournal journal;
     private final StudioCatalog catalog;
     public record NotificationDue(Long id) {}
     public record Submission(Long id, String error) {}
@@ -35,7 +36,8 @@ public class BookingRequestService {
     private final AppointmentSchedule schedule;
 
     public BookingRequestService(BookingRequestRepository requests, ApplicationEventPublisher events,
-                                 Clock clock, AppointmentSchedule schedule, StudioCatalog catalog) {
+                                 Clock clock, AppointmentSchedule schedule, StudioCatalog catalog, StaffJournal journal) {
+        this.journal = journal;
         this.catalog = catalog;
         this.requests = requests;
         this.events = events;
@@ -148,10 +150,19 @@ public class BookingRequestService {
     }
 
     @Transactional
-    public String confirmRequest(Long id) { return decide(id, CONFIRMED); }
+    public String confirmRequest(Long id) { return telegramDecision(id, CONFIRMED); }
 
     @Transactional
-    public String cancelRequest(Long id) { return decide(id, CANCELLED); }
+    public String cancelRequest(Long id) { return telegramDecision(id, CANCELLED); }
+
+    private String telegramDecision(Long id, BookingRequest.BookingStatus target) {
+        lockOriginal(id);
+        var row = requests.findLockedById(id).orElse(null);
+        boolean pending = row != null && row.getStatus() == WAITING_CONFIRMATION;
+        var message = decide(id, target);
+        if (pending && row.getStatus() == target) journal.telegram(target == CONFIRMED, id);
+        return message;
+    }
 
     // The original must always be locked before its replacement, including client withdrawals.
     private BookingRequest lockOriginal(Long id) {

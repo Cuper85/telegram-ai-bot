@@ -24,6 +24,7 @@ public interface BookingRequestRepository extends JpaRepository<BookingRequest, 
     List<BookingRequest> findBySpecialistAndStatusAndDesiredDateGreaterThanEqual(String name, BookingRequest.BookingStatus status, LocalDate date);
     @Query("select r from BookingRequest r join fetch r.user order by r.id desc")
     List<BookingRequest> forAdmin();
+    List<BookingRequest> findBySpecialistAndStatus(String name, BookingRequest.BookingStatus status);
     boolean existsByUserAndServiceAndIdGreaterThan(BotUser user, String service, Long id);
     List<BookingRequest> findByUserAndDesiredDateAndServiceAndStatus(
             BotUser user, LocalDate day, String service, BookingRequest.BookingStatus status);

@@ -29,6 +29,8 @@ public class AdminController {
     private final StudioRepository studios;
     private final OfferingRepository offerings;
     private final Clock clock;
+    private final TeamService team;
+    private final StaffJournal journal;
     private final CrmService crm;
     private final CrmDeliveryRepository deliveries;
     private final WorkCalendar work;
@@ -42,8 +44,10 @@ public class AdminController {
                            SpecialistRepository specialists, StudioRepository studios, OfferingRepository offerings,
                            WorkCalendar work, ScheduleRuleRepository rules, PaymentRepository payments,
                            WaitEntryRepository queue, WaitlistService waitlist, CrmService crm, CrmDeliveryRepository deliveries,
-                           Clock clock, @Value("${gemini.key:}") String key) {
+                           Clock clock, TeamService team, StaffJournal journal, @Value("${gemini.key:}") String key) {
         this.crm = crm;
+        this.team = team;
+        this.journal = journal;
         this.deliveries = deliveries;
         this.bookings = bookings;
         this.requests = requests;
@@ -83,9 +87,23 @@ public class AdminController {
     public Map<String, Object> state() {
         var s = studios.findById(1L).orElseThrow();
         long rev = s.getRevision();
+        var viewer = team.identity();
+        if ("MASTER".equals(viewer.role())) {
+            var now = LocalDateTime.now(clock);
+            var p = specialists.findById(viewer.staff()).orElseThrow();
+            var own = requests.findBySpecialistAndStatus(viewer.staff(), CONFIRMED);
+            var amounts = own.isEmpty() ? List.<Payment>of() :
+                    payments.findByAccountIn(own.stream().map(BookingRequest::account).toList());
+            return Map.of("me",viewer, "settings",Map.of("title",s.getTitle()), "zone",clock.getZone().getId(),
+                    "today",now.toLocalDate().toString(), "now",now.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString(),
+                    "staff",List.of(new Person(p.getName(),p.isActive(),p.getWeek(),false,rev)),
+                    "rules",rules.findByStaff(p.getName()), "business",team.report(viewer,own,amounts));
+        }
+        var records = requests.forAdmin();
+        var receipts = payments.findAll(org.springframework.data.domain.Sort.by("id"));
         var clients = new LinkedHashMap<Long, Client>();
         var visits = new ArrayList<Visit>();
-        for (var r : requests.forAdmin()) {
+        for (var r : records) {
             long user = r.getUser().getId();
             clients.putIfAbsent(user, client(r.getUser(), r.getClientName(), r.getPhone()));
             visits.add(new Visit(r.getId(), user, r.getClientName(), r.getPhone(), r.getService(),
@@ -113,7 +131,7 @@ public class AdminController {
                 new Delivery(d.clientId, d.kind, d.visitId, d.attempts, d.sentAt, d.retryAt)).toList());
         result.put("reminderMinutes", s.getReminderMinutes());
         result.put("rules", rules.findAll());
-        result.put("payments", payments.findAll(org.springframework.data.domain.Sort.by("id")).stream().map(p -> {
+        result.put("payments", receipts.stream().map(p -> {
             var at = p.recorded.atZone(clock.getZone());
             return new Money(p.id, p.account, p.visitId, at.toLocalDate().toString(),
                     at.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString(), p.amount, p.method);
@@ -121,7 +139,36 @@ public class AdminController {
         result.put("waitlist", queue.findAll().stream().map(w -> new WaitView(w.id, w.user.getId(), w.name, w.phone,
                 w.user.getTelegramId() != null, w.service, w.staff, w.first, w.last, w.start, w.end, w.state,
                 w.sourceId, w.offered, w.offeredStaff, w.visitId, w.sendAt != null)).toList());
+        result.put("me",viewer);
+        if ("OWNER".equals(viewer.role())) {
+            result.put("business",team.report(viewer,records,receipts));
+        } else {
+            result.put("settings", Map.of("title",s.getTitle()));
+            result.remove("deliveries");
+            result.remove("keyConfigured");
+        }
         return result;
+    }
+
+    @PostMapping("/api/accounts")
+    @Transactional
+    public void account(@RequestBody TeamService.AccountCommand command) {
+        edit(command.revision());
+        team.account(command);
+    }
+
+    @PostMapping("/api/rates")
+    @Transactional
+    public void rate(@RequestBody TeamService.RateCommand command) {
+        edit(command.revision());
+        team.rate(command);
+    }
+
+    @PostMapping("/api/expenses")
+    @Transactional
+    public void expense(@RequestBody TeamService.ExpenseCommand command) {
+        edit(command.revision());
+        team.expense(command);
     }
 
     @PostMapping("/api/visits")
@@ -131,6 +178,11 @@ public class AdminController {
         if (!change.action().equals("create") && !change.action().equals("move")) {
             require(change.id() != null, "Выберите запись.");
             bookings.manage(change.id(), change.action(), change.status());
+            journal.log(switch (change.action()) {
+                case "confirm" -> "Подтверждение заявки";
+                case "reject" -> "Отклонение заявки";
+                default -> "Отмена записи";
+            },"№ " + change.id());
             return Map.of("id", change.id());
         }
         var draft = new BookingDraft();
@@ -147,7 +199,10 @@ public class AdminController {
         draft.setSpecialist(field(change.staff(), 100));
         draft.setDesiredDate(LocalDate.parse(field(change.date(), 10)));
         draft.setDesiredTime(LocalTime.parse(field(change.time(), 5)));
-        return Map.of("id", bookings.scheduleFromPanel(draft, change.revision()));
+        long id = bookings.scheduleFromPanel(draft, change.revision());
+        if (draft.getOriginalId() == null) journal.log("Новая запись","№ " + id);
+        else journal.log("Перенос записи","№ " + draft.getOriginalId() + " → № " + id);
+        return Map.of("id", id);
     }
 
     record Profile(Long id, String name, String phone, String notes, String preferences, long revision,
@@ -196,7 +251,9 @@ public class AdminController {
             client.preferences(day, consent, clock.instant());
         }
         client.profile(name, phone.isEmpty() ? null : phone, notes, preferences);
-        return Map.of("id", users.save(client).getId());
+        long id = users.save(client).getId();
+        journal.log(input.id()==null ? "Добавление клиента" : "Карточка клиента","№ " + id);
+        return Map.of("id", id);
     }
 
     private String phone(String value) {
@@ -241,11 +298,12 @@ public class AdminController {
             rules.save(rule);
         }
         work.checkVisits(person);
+        journal.log(data.id()==null ? "Изменение графика" : "Удаление исключения",name + " · " + rule.first);
     }
 
     record Rules(int earn, int spend, int after, int inactive, boolean birthday, boolean review, boolean invite, long revision) {}
     record Delivery(long clientId, CrmDelivery.Kind kind, Long visitId, int attempts, Instant sentAt, Instant retryAt) {}
-    record Attendance(long id, boolean attended) {}
+    record Attendance(long id, Boolean attended) {}
     record Review(long id, int score, String comment) {}
 
     @PostMapping("/api/crm")
@@ -256,15 +314,27 @@ public class AdminController {
                 "Проценты должны быть от 0 до 100.");
         require(input.after() >= 1 && input.after() <= 730 && input.inactive() >= 1 && input.inactive() <= 730,
                 "Интервал должен быть от 1 до 730 дней.");
+        journal.log("Настройки CRM","Бонусы и сообщения");
         settings.crm(input.earn(), input.spend(), input.after(), input.inactive(),
                 input.birthday(), input.review(), input.invite());
     }
 
     @PostMapping("/api/attendance")
-    public void attendance(@RequestBody Attendance input) { crm.finish(input.id(), input.attended()); }
+    @Transactional
+    public void attendance(@RequestBody Attendance input) {
+        var row = requests.findLockedById(input.id()).orElseThrow(() -> invalid("Визит не найден."));
+        team.authorizeVisit(row);
+        require(input.attended()!=null, "Укажите результат визита.");
+        crm.finish(input.id(), input.attended());
+        journal.log(input.attended() ? "Визит состоялся" : "Неявка","№ " + input.id());
+    }
 
     @PostMapping("/api/reviews")
-    public void review(@RequestBody Review input) { crm.rate(null, input.id(), input.score(), input.comment()); }
+    @Transactional
+    public void review(@RequestBody Review input) {
+        crm.rate(null, input.id(), input.score(), input.comment());
+        journal.log("Отзыв со слов клиента","№ " + input.id());
+    }
 
     @PostMapping("/api/reminders")
     @Transactional
@@ -272,6 +342,7 @@ public class AdminController {
         var studio = edit(input.revision());
         require(input.minutes() >= 0 && input.minutes() <= 10080, "От 0 до 10 080 минут.");
         studio.setReminderMinutes(input.minutes());
+        journal.log("Настройка напоминаний",input.minutes()+" мин");
         var now = LocalDateTime.now(clock);
         for (var visit : requests.findByStatusAndDesiredDateGreaterThanEqual(CONFIRMED, now.toLocalDate())) {
             if (visit.start().isAfter(now) && !visit.wasReminded()) visit.planReminder(input.minutes(), clock);
@@ -303,6 +374,8 @@ public class AdminController {
         require(paid + c.amount() >= 0 && paid + c.amount() <= c.price() - c.discount() - points,
                 "Проверьте сумму оплаты, скидку и остаток.");
         row.setTerms(c.price(), c.discount());
+        journal.log(c.amount()==0 ? "Условия расчёта" : c.amount()>0 ? "Оплата" : "Возврат",
+                "№ " + row.getId() + " · " + c.amount() + " ₽");
         if (c.amount() == 0) return;
         require(c.method() != null, "Выберите способ оплаты.");
         var payment = new Payment();
@@ -319,6 +392,11 @@ public class AdminController {
     public Map<String,String> waitlist(@RequestBody WaitInput input) {
         if (input.id() != null) {
             String result = waitlist.decide(null, input.id(), input.sourceId(), input.action());
+            journal.log(switch(input.action()) {
+                case "take" -> "Ответ на предложение";
+                case "stop" -> "Выход из листа ожидания";
+                default -> "Пропуск предложения";
+            }, "№ " + input.id() + " · " + result);
             return Map.of("message", result);
         }
         edit(input.revision());
@@ -346,6 +424,7 @@ public class AdminController {
         w.start = input.start();
         w.end = input.end();
         queue.save(w);
+        journal.log("Добавление в лист ожидания","№ " + w.id);
         return Map.of("message","Клиент добавлен в лист ожидания");
     }
 
@@ -386,6 +465,8 @@ public class AdminController {
         person.configure(p.active(), p.week());
         work.checkVisits(person);
         specialists.save(person);
+        if (!person.isActive()) team.disable(name);
+        journal.log(p.create() ? "Добавление мастера" : "Настройки мастера",name);
     }
 
     @PostMapping("/api/services")
@@ -408,12 +489,14 @@ public class AdminController {
         }
         row.configure(item.price(), item.minutes(), item.startingAt(), item.active(), names);
         offerings.save(row);
+        journal.log("Услуги и цены",row.getName());
     }
 
     @PostMapping("/api/settings")
     @Transactional
     public void settings(@RequestBody Settings data) {
         var s = edit(data.revision());
+        journal.log("Настройки студии","Профиль и ИИ");
         s.configure(field(data.title(), 70), data.assistant(), field(data.greeting(), 500),
                 field(data.tone(), 80), field(data.information(), 2000));
     }
