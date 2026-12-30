@@ -526,4 +526,128 @@ class AdminPanelTest extends SalonScenario {
             studios.save(initial);
         }
     }
+    @Autowired TeamAccountRepository employees;
+    @Autowired StudioExpenseRepository expenses;
+    @Autowired PayRateRepository rates;
+    @Autowired StaffEventRepository journal;
+
+    private AdminPanelTest employee(String login, String role) throws Exception {
+        post("accounts",Map.of("login",login,"password","offline-employee-123","role",role,
+                "staff","Анна","action","create","revision",catalog.settings().getRevision()),200);
+        var session = new AdminPanelTest();
+        session.port = port;
+        session.token = json.readTree(session.call("/csrf",null).body()).get("token").asString();
+        assertEquals(302,session.call("/login","username="+login+"&password=offline-employee-123").statusCode());
+        session.token = json.readTree(session.call("/csrf",null).body()).get("token").asString();
+        assertEquals(200,session.call("/api/state",null).statusCode());
+        return session;
+    }
+
+    @Test void masterSeesAndCompletesOnlyOwnVisitsAndAccessCanBeRevoked() throws Exception {
+        login();
+        say("/start");
+        var other = historical(3);
+        other.setSpecialist("Другой мастер");
+        requests.save(other);
+        var own = historical(2);
+        own.setClientName(PHONE);
+        requests.save(own);
+        var login = "master"+uid;
+        try {
+            var master = employee(login,"MASTER");
+            var state = json.readTree(master.call("/api/state",null).body());
+            assertEquals("MASTER",state.get("me").get("role").asString());
+            for (var key : List.of("clients","visits","payments","waitlist","crm","deliveries"))
+                assertFalse(state.has(key),key);
+            var business = state.get("business");
+            assertEquals(1,business.get("lines").size());
+            assertEquals(own.getId().longValue(),business.get("lines").get(0).get("id").asLong());
+            for (var key : List.of("accounts","expenses","events")) assertFalse(business.has(key));
+            assertFalse(state.toString().contains(PHONE));
+            for (var path : List.of("clients","payments","visits","rates","expenses","accounts","staff","settings"))
+                master.post(path,Map.of(),403);
+            master.post("attendance",Map.of("id",other.getId(),"attended",true),403);
+            assertNull(requests.findById(other.getId()).orElseThrow().getAttended());
+            master.post("attendance",Map.of("id",own.getId()),409);
+            master.post("attendance",Map.of("id",own.getId(),"attended",true),200);
+            assertTrue(journal.findTop200ByOrderByIdDesc().stream().anyMatch(e ->
+                    e.actor.equals(login) && e.operation.equals("Визит состоялся")));
+            post("accounts",Map.of("login",login,"action","disable","revision",catalog.settings().getRevision()),200);
+            assertEquals(401,master.call("/api/state",null).statusCode());
+        } finally { employees.deleteById(login); }
+    }
+
+    @Test void managerCanBookButCannotAccessPayrollAndPasswordResetEndsSession() throws Exception {
+        login();
+        say("/start");
+        var name = "desk"+uid;
+        try {
+            var desk = employee(name,"MANAGER");
+            var state = json.readTree(desk.call("/api/state",null).body());
+            assertFalse(state.has("business"));
+            assertFalse(state.has("deliveries"));
+            assertTrue(state.has("clients"));
+            for (var path : List.of("rates","expenses","accounts","crm","rules","services","settings","staff","reminders"))
+                desk.post(path,Map.of(),403);
+            desk.post("visits",Map.of("action","create","clientId",user().getId(),"service","Маникюр без покрытия",
+                    "name","Тест","phone",PHONE,"staff","Анна","date",day(),"time","12:00",
+                    "revision",catalog.settings().getRevision()),200);
+            assertTrue(journal.findTop200ByOrderByIdDesc().stream().anyMatch(e -> e.actor.equals(name)));
+            var ownerState = call("/api/state",null).body();
+            assertFalse(ownerState.contains("offline-employee-123"));
+            assertFalse(ownerState.contains("passwordHash"));
+            post("accounts",Map.of("login",name,"action","reset","password","offline-replacement-test",
+                    "revision",catalog.settings().getRevision()),200);
+            assertEquals(401,desk.call("/api/state",null).statusCode());
+        } finally { employees.deleteById(name); }
+    }
+
+    @Test void effectiveRatesApplyToAttendedNetPaymentsAndRefundsOnly() throws Exception {
+        login();
+        say("/start");
+        var past = historical(4);
+        var missed = historical(2);
+        try {
+            crm.finish(past.getId(),true);
+            crm.finish(missed.getId(),false);
+            charge(past.getId(),1101,0,200);
+            post("rates",Map.of("staff","Анна","effective",past.getDesiredDate().toString(),"fixedRub",100,
+                    "percentValue",50,"revision",catalog.settings().getRevision()),200);
+            post("rates",Map.of("staff","Анна","effective",missed.getDesiredDate().toString(),"fixedRub",900,
+                    "percentValue",10,"revision",catalog.settings().getRevision()),200);
+            var lines = json.readTree(call("/api/state",null).body()).get("business").get("lines");
+            for (var item : lines) {
+                if (item.get("id").asLong()==past.getId()) assertEquals(651,item.get("payout").asLong());
+                if (item.get("id").asLong()==missed.getId()) assertTrue(item.get("payout").isNull());
+            }
+            charge(past.getId(),-301,0,200);
+            var actual = json.readTree(call("/api/state",null).body()).get("business").get("lines");
+            assertTrue(actual.values().stream().anyMatch(v -> v.get("id").asLong()==past.getId() && v.get("payout").asLong()==500));
+        } finally {
+            payments.deleteAll(payments.findByAccountOrderById(past.getId()));
+            rates.deleteAll(rates.findByStaff("Анна"));
+        }
+    }
+
+    @Test void voidsAreRetainedAndRejectedOperationsDoNotCreateEvents() throws Exception {
+        login();
+        long before = journal.count();
+        long revision = catalog.settings().getRevision();
+        post("accounts",Map.of("login","admin","role","MANAGER","action","create",
+                "password","offline-employee-123","revision",revision),409);
+        post("rates",Map.of("staff","Анна","effective",day(),"fixedRub",0,"percentValue",101,"revision",revision),409);
+        post("rates",Map.of("staff","Анна","effective",day(),"percentValue",50,"revision",revision),409);
+        var payload = new HashMap<String,Object>(Map.of("incurred",day(),"amount",120,"category","RENT","revision",revision));
+        post("expenses",payload,409);
+        assertEquals(before,journal.count());
+        payload.put("incurred",LocalDate.now(ZoneId.of("Europe/Moscow")).toString());
+        post("expenses",payload,200);
+        post("expenses",payload,409);
+        var expense = expenses.findAll().getLast();
+        try {
+            post("expenses",Map.of("id",expense.id,"revision",revision+1),200);
+            assertTrue(expenses.findById(expense.id).orElseThrow().voided);
+            assertEquals(before+2,journal.count());
+        } finally { expenses.deleteById(expense.id); }
+    }
 }

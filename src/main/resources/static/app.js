@@ -10,13 +10,27 @@
     inbox: 'Заявки',
     clients: 'Клиенты',
     queue: 'Лист ожидания',
+    business: 'Команда',
     team: 'Мастера',
     service: 'Услуги',
     chart: 'Аналитика',
     ai: 'ИИ-ассистент',
   };
   const modes = { day: 'День', week: 'Неделя', month: 'Месяц' };
+  const owner = () => db.me.role === 'OWNER';
+  const master = () => db.me.role === 'MASTER';
+  const sections = () =>
+    master()
+      ? { business: 'Мой кабинет' }
+      : owner()
+        ? nav
+        : Object.fromEntries(
+            Object.entries(nav).filter(([id]) => ['calendar', 'inbox', 'clients', 'queue'].includes(id)),
+          );
   const icons = {
+    business:
+      'M4 8h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM8 8V4h8v4M2 13q10 4 20 0M12 14v3',
+    expense: 'M5 2v20l4-2 3 2 3-2 4 2V2l-4 2-3-2-3 2zM9 10h6m-6 4h5',
     tune: 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4h4v4H8zM14 10h4v4h-4zM6 16h4v4H6z',
     reward: 'M12 3L3 8v8l9 5 9-5V8ZM3 8l9 5 9-5m-9 5v8M8 5l9 5',
     star: 'M12 2l3 6.2L22 9l-5 5 1.3 7L12 17.6 5.7 21 7 14 2 9l7-.8Z',
@@ -93,15 +107,16 @@
       .toUpperCase();
   const avatar = (name, i = 0) => `<span class="avatar c${i % 5}">${esc(initials(name))}</span>`;
   const empty = (text) => `<p class="empty">${esc(text)}</p>`;
-  const pending = () => db.visits.filter(waiting).sort(order);
+  const pending = () => (db.visits || []).filter(waiting).sort(order);
   let people,
     crmTab = 'base',
     segment = 'all';
   let db,
     token,
     day,
-    page = demo?.startClients ? 'clients' : 'calendar',
-    mode = 'day',
+    teamTab = 'overview',
+    page = demo?.startTeam ? 'business' : demo?.startClients ? 'clients' : 'calendar',
+    mode = demo?.startTeam ? 'week' : 'day',
     filter = '',
     query = '',
     saving = false,
@@ -138,7 +153,8 @@
       const next = demo ? demo.get() : await (await request('/api/state')).json();
       if (serial !== generation || (quiet && (dialog.open || saving || page === 'ai'))) return;
       db = next;
-      people = clientMetrics(db);
+      if (master()) page = 'business';
+      people = master() ? new Map() : clientMetrics(db);
       day ||= db.today;
       render();
     } catch (e) {
@@ -458,10 +474,10 @@
 
   function header() {
     const count = pending().length;
-    const offers = db.waitlist.filter((w) => w.state === 'OFFERED' && w.last >= db.today).length;
+    const offers = (db.waitlist || []).filter((w) => w.state === 'OFFERED' && w.last >= db.today).length;
     sidebar.innerHTML = `<div class="logo"><img src="mark.svg" alt="">Luna <em>AI</em></div>
     <div class="studio">${icon('studio')}<strong>${esc(db.settings.title)}</strong></div>
-    <nav>${Object.entries(nav)
+    <nav>${Object.entries(sections())
       .map(
         ([id, name], i) =>
           (i === 0 ? '<h6>Рабочее место</h6>' : i === 4 ? '<h6>Управление</h6>' : '') +
@@ -477,20 +493,34 @@
       )
       .join('')}</nav>
     <div class="spacer"></div>
-    ${btn('nav', `<div class="glow">${icon('ai', 22)}</div><div><strong>Luna AI</strong><small class="status ${db.settings.assistant && db.keyConfigured ? 'on' : ''}">${db.settings.assistant && db.keyConfigured ? 'Ассистент активен' : db.settings.assistant ? 'Нужен ключ ИИ' : 'ИИ выключен'}</small></div>${icon('arrow', 16)}`, 'botCard', 'ai')}
-    <div class="owner">${avatar('Администратор', 3)}<div><strong>Администратор</strong><small>${demo ? 'Демо-режим' : 'Владелец'}</small></div>${demo ? btn('reset', icon('refresh'), 'round', '', 'Сбросить демо') : btn('logout', icon('logout'), 'round', '', 'Выйти')}</div>`;
+    ${owner() ? btn('nav', `<div class="glow">${icon('ai', 22)}</div><div><strong>Luna AI</strong><small class="status ${db.settings.assistant && db.keyConfigured ? 'on' : ''}">${db.settings.assistant && db.keyConfigured ? 'Ассистент активен' : db.settings.assistant ? 'Нужен ключ ИИ' : 'ИИ выключен'}</small></div>${icon('arrow', 16)}`, 'botCard', 'ai') : ''}
+    <div class="owner">${avatar(db.me.login, 3)}<div class="grow"><strong>${teamRoles[db.me.role]}</strong><small>${demo ? 'Демо-режим' : esc(db.me.login)}</small></div>${demo ? btn('reset', icon('refresh'), 'round', '', 'Сбросить демо') : btn('logout', icon('logout'), 'round', '', 'Выйти')}</div>`;
     const actions = {
       calendar: ['new', 'Новая запись'],
       queue: ['newWait', 'Добавить в лист'],
       clients: ['profile', 'Добавить клиента'],
+      business: owner() && ['overview', 'costs'].includes(teamTab) ? ['addExpense', 'Добавить расход'] : null,
       team: ['staff', 'Добавить мастера'],
       service: ['service', 'Добавить услугу'],
     };
     const act = actions[page];
-    main.innerHTML = `<header>${btn('menu', icon('menu', 23), 'round burger', '', 'Меню')}<img class="mobileMark" src="mark.svg" alt="Luna AI"><h1>${nav[page]}</h1>
-    <div class="headerRight"><span class="zone" title="Время студии">${icon('clock', 16)}${esc(db.now)} · ${esc(db.zone === 'Europe/Moscow' ? 'Москва' : db.zone)}</span>
-    ${page === 'calendar' ? btn('reminder', icon('clock', 17) + '<span>Напоминания</span>', 'soft remindBtn', '', 'Напоминания') : ''}
-    ${btn('nav', icon('bell', 20) + (count ? '<i></i>' : ''), 'round alert', 'inbox', 'Заявки')}
+    main.innerHTML = `<header>${btn('menu', icon('menu', 23), 'round burger', '', 'Меню')}<img class="mobileMark" src="mark.svg" alt="Luna AI"><h1>${sections()[page]}</h1>
+    <div class="headerRight">${
+      demo
+        ? `<label class="rolePick">${icon('team', 16)}<select id="demoRole" aria-label="Роль в демо">${demo
+            .roles()
+            .map((a) =>
+              op(
+                a.login,
+                a.staff || teamRoles[a.role] + (a.role === 'MANAGER' ? ' · ' + a.login : ''),
+                a.login === db.me.login,
+              ),
+            )
+            .join('')}</select></label>`
+        : ''
+    }<span class="zone"  title="Время студии">${icon('clock', 16)}${esc(db.now)} · ${esc(db.zone === 'Europe/Moscow' ? 'Москва' : db.zone)}</span>
+    ${owner() && page === 'calendar' ? btn('reminder', icon('clock', 17) + '<span>Напоминания</span>', 'soft remindBtn', '', 'Напоминания') : ''}
+    ${master() ? '' : btn('nav', icon('bell', 20) + (count ? '<i></i>' : ''), 'round alert', 'inbox', 'Заявки')}
     ${act ? btn(act[0], icon('plus') + `<span>${act[1]}</span>`, 'primary add', '', act[1]) : ''}</div></header>
     <section id="body"></section>`;
   }
@@ -798,10 +828,11 @@
       scores = reviews(),
       count = (key) => all.filter((p) => matches(p, key)).length;
     const tabs = { base: 'Клиенты', reviews: 'Отзывы', auto: 'Автоматизация' };
+    if (!owner()) delete tabs.auto;
     const banner = `<div class="crmNav"><div class="seg">${Object.entries(tabs)
       .map(([key, label]) => btn('crmTab', label, key === crmTab ? 'active' : '', key))
       .join('')}</div>
-    ${btn('crmSettings', icon('tune', 17) + 'Настройки', 'soft')}</div>`;
+    ${owner() ? btn('crmSettings', icon('tune', 17) + 'Настройки', 'soft') : ''}</div>`;
     if (crmTab === 'reviews') return banner + reviewList(scores);
     if (crmTab === 'auto') return banner + automation(all);
     const cards = [
@@ -997,6 +1028,32 @@
     <div id="bubble">${esc(s.greeting)}</div><p>В приветствии можно рассказать, как записаться. В информации для ответов укажи адрес, правила посещения и часы работы. Цены берутся из раздела «Услуги».</p>
     <p>Бот принимает заявки и без ИИ. Для генерации ответов текст вопроса и информация о студии передаются в Gemini. Не указывай здесь пароли и данные клиентов.</p></div></div>`;
   }
+  const desk = () =>
+    window.teamDesk({
+      db,
+      list: period(),
+      tab: teamTab,
+      demo,
+      esc,
+      icon,
+      btn,
+      avatar,
+      rub,
+      time,
+      minutes,
+      fmt,
+      shortDate,
+      empty,
+      toolbar,
+      openSheet,
+      line,
+      field,
+      select,
+      op,
+      submit,
+      save,
+      kinds,
+    });
   function render() {
     const scroll = $('.board')?.scrollLeft || 0;
     header();
@@ -1004,6 +1061,7 @@
       calendar,
       chart: calendar,
       queue: queueView,
+      business: () => desk().render(),
       team,
       service: services,
       ai,
@@ -1013,7 +1071,7 @@
     };
     $('#body').innerHTML = pages[page]();
     if ($('.board')) $('.board').scrollLeft = scroll;
-    document.title = nav[page] + ' · Luna AI';
+    document.title = sections()[page] + ' · Luna AI';
   }
 
   function openSheet(title, content) {
@@ -1278,6 +1336,10 @@
       obj = Object.fromEntries(data),
       id = Number(f.dataset.id) || null;
     switch (f.dataset.form) {
+      case 'rates':
+      case 'expenses':
+      case 'accounts':
+        return desk().form(f.dataset.form, obj);
       case 'crm':
         return save(
           'crm',
@@ -1383,6 +1445,20 @@
     if (e.target.name === 'greeting') $('#bubble').textContent = e.target.value;
   });
   document.addEventListener('change', (e) => {
+    if (demo && !saving && e.target.id === 'demoRole') {
+      demo.switchUser(e.target.value);
+      const role = demo.get().me.role;
+      page = role === 'MANAGER' ? 'calendar' : 'business';
+      mode = role === 'OWNER' ? 'week' : 'day';
+      teamTab = 'overview';
+      crmTab = 'base';
+      segment = 'all';
+      filter = query = '';
+      day = null;
+      document.body.classList.remove('menuOpen');
+      window.scrollTo(0, 0);
+      return refresh();
+    }
     if (e.target.id === 'filter') {
       filter = e.target.value;
       render();
@@ -1402,6 +1478,21 @@
     if (!b || saving) return;
     const { act, id } = b.dataset;
     switch (act) {
+      case 'teamTabs':
+        teamTab = id;
+        return render();
+      case 'payDetail':
+      case 'ownVisit':
+      case 'editRate':
+      case 'setRate':
+      case 'addExpense':
+      case 'voidExpense':
+      case 'addAccount':
+      case 'newPassword':
+      case 'enable':
+      case 'disable':
+      case 'confirmTeam':
+        return desk().action(act, id);
       case 'segment':
         segment = id;
         return render();
@@ -1420,12 +1511,12 @@
         break;
       case 'attendance':
       case 'missed': {
-        const v = visitById(id);
+        const v = master() ? db.business.lines.find((x) => x.id == id) : visitById(id);
         const came = act === 'attendance';
         openSheet(
           came ? 'Подтвердить посещение?' : 'Отметить неявку?',
           `<div class="stack">
-          <div><h3>${esc(v.name)}</h3><small>${esc(v.service)} · ${fmt(v.date)} в ${v.time}</small></div>
+          <div><h3>${esc(v.name || v.firstName)}</h3><small>${esc(v.service)} · ${fmt(v.date)} в ${v.time}</small></div>
           <p>${came ? 'Визит войдёт в статистику и бонусную программу.' : 'Визит будет исключён из расчёта посещений. Списанные бонусы вернутся.'} Изменить эту отметку из панели нельзя.</p>
           <div class="error" role="alert"></div>${btn(came ? 'finish' : 'noShow', 'Подтвердить', came ? 'primary' : 'danger', id)}</div>`,
         );
@@ -1471,6 +1562,13 @@
         return dialog.close();
       case 'nav':
         document.body.classList.remove('menuOpen');
+        if (!(id in sections())) return;
+        if (id === 'business' || page === 'business') {
+          teamTab = 'overview';
+          mode = id === 'business' && owner() ? 'week' : 'day';
+          filter = '';
+          day = db.today;
+        }
         page = id;
         segment = 'all';
         crmTab = 'base';
@@ -1502,6 +1600,7 @@
         client(id);
         break;
       case 'staff':
+        if (!owner()) return toast('Изменение графика доступно владельцу.');
         editStaff(id);
         break;
       case 'service':
@@ -1579,9 +1678,39 @@
     }
   }
   start();
-  if (!demo)
+  if (!demo) {
+    // Background state polling also touches the HTTP session. Expire an unattended screen independently.
+    const limit = 30 * 60 * 1000;
+    let lastAction = Date.now(),
+      locked = false;
+    function expire() {
+      if (locked) return true;
+      if (Date.now() - lastAction < limit) return false;
+      locked = true;
+      ++generation;
+      document.body.replaceChildren();
+      const redirect = () => location.replace('/signin.html');
+      setTimeout(redirect, 2500);
+      request('/logout', {}).then(redirect, redirect);
+      return true;
+    }
+    for (const event of ['keydown', 'pointerdown', 'wheel', 'input']) {
+      document.addEventListener(
+        event,
+        () => {
+          if (!expire()) lastAction = Date.now();
+        },
+        { capture: true, passive: true },
+      );
+    }
+    document.addEventListener('visibilitychange', expire);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) location.reload();
+    });
+    setInterval(expire, 1000);
     setInterval(() => {
       if (
+        !expire() &&
         !document.hidden &&
         !saving &&
         !dialog.open &&
@@ -1590,4 +1719,5 @@
       )
         refresh(true);
     }, 45000);
+  }
 })();

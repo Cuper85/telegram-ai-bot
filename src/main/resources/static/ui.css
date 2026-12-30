@@ -2083,3 +2083,377 @@ button.personRow:hover {
     font-size: 13px;
   }
 }
+/* Team workspace */
+.rolePick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #b4bdff;
+  background: #22263b;
+  border: 1px solid #3d446a;
+  border-radius: 11px;
+  padding: 0 10px;
+}
+.rolePick select {
+  padding: 0;
+  height: 36px;
+  max-width: 138px;
+  font-size: 13px;
+  color: inherit;
+  cursor: pointer;
+  background: #22263b;
+  border: 0;
+}
+.owner .grow {
+  overflow-wrap: anywhere;
+}
+.teamDesk .toolbar {
+  margin: 0;
+}
+.teamDesk .options > .select {
+  display: none;
+}
+.teamTabs {
+  max-width: 100%;
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+.payGrid,
+.teamSplit {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.payKpi {
+  background: radial-gradient(ellipse at 98% -15%, rgb(var(--accent) / 0.17), transparent 65%), var(--panel);
+  padding: clamp(15px, 1.5vw, 24px);
+}
+.payKpi .row {
+  gap: 8px;
+  color: #cfd3e5;
+  font-size: 13px;
+}
+.payKpi svg,
+.payBar,
+.payMix .row i {
+  color: rgb(var(--accent));
+}
+.payKpi strong {
+  display: block;
+  font-size: clamp(21px, 1.95vw, 34px);
+  letter-spacing: -0.045em;
+  font-weight: 750;
+  margin: 10px 0 4px;
+  overflow-wrap: anywhere;
+}
+.payKpi:last-child strong {
+  color: rgb(var(--accent));
+}
+.teamSplit {
+  grid-template-columns: minmax(0, 2.1fr) minmax(280px, 1fr);
+}
+.rankLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 1fr 0.65fr 1.1fr;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  font-size: 14px;
+  padding: 19px 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.rankLine .row {
+  gap: 11px;
+}
+.rankLine .grow,
+.rankLine > div,
+.payMix strong,
+.myName {
+  overflow-wrap: anywhere;
+}
+.rankNum {
+  font-size: 12px;
+  color: var(--muted);
+  width: 13px;
+}
+.rankLine > :last-child {
+  text-align: right;
+}
+.rankHead {
+  padding: 21px 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  border: 0;
+}
+button.rankLine:hover {
+  background: var(--hover);
+}
+.payBar {
+  font-weight: 750;
+}
+.payBar > div {
+  height: 4px;
+  border-radius: 5px;
+  background: #2c2f40;
+  margin-top: 8px;
+}
+.payBar i {
+  display: block;
+  background: currentColor;
+  height: 100%;
+  border-radius: inherit;
+}
+.gold {
+  color: #ffbf63;
+}
+.payMix .row {
+  font-size: 13px;
+  gap: 9px;
+  padding: 10px 0;
+}
+.payMix .row i {
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.payMix .row:last-child {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  margin-top: 4px;
+}
+.payDonut {
+  width: 168px;
+  aspect-ratio: 1;
+  padding: 14px;
+  border-radius: 50%;
+  margin: 24px auto;
+  background: conic-gradient(
+    #b288ff 0 var(--salary),
+    #ffbb67 var(--salary) var(--cost),
+    var(--rest, #45d7ba) var(--cost) 100%
+  );
+}
+.payDonut > div {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--panel);
+  height: 100%;
+  font-size: 17px;
+}
+.payDonut strong {
+  max-width: 125px;
+}
+.expenseTotal {
+  padding: 12px 16px;
+}
+.shiftHint {
+  padding: 0 16px 12px;
+}
+.myName > div:last-child {
+  text-align: right;
+}
+.teamDesk .listRow > div:first-child {
+  min-width: 0;
+}
+.teamDesk .logLine > div:first-child {
+  width: 24%;
+}
+.teamDesk .listRow {
+  display: flex;
+  align-items: center;
+}
+.teamDesk .crmDetails .listRow:first-of-type {
+  margin-top: 12px;
+}
+.teamDesk .listRow > strong {
+  overflow-wrap: anywhere;
+}
+.teamDesk .crmDetails summary {
+  font-size: 13px;
+}
+.teamDesk .crmDetails:not([open]) {
+  padding: 12px 18px;
+}
+.teamDesk .listRow .grow {
+  min-width: 95px;
+}
+.teamDesk .listRow .grow small {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1380px) {
+  .boardPay,
+  .payMix {
+    padding: 18px;
+  }
+  .rankLine .row {
+    gap: 7px;
+  }
+  .headerRight:has(.rolePick) .zone {
+    display: none;
+  }
+}
+@media (max-width: 1190px) {
+  .teamSplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .payMix {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    align-items: center;
+    column-gap: 12px;
+  }
+  .payMix h3 {
+    grid-column: 2;
+  }
+  .payDonut {
+    grid-column: 1;
+    grid-row: 1/5;
+    margin: 0 auto;
+  }
+  .teamDesk .listRow {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .payGrid {
+    gap: 10px;
+  }
+}
+@media (max-width: 890px) {
+  .teamDesk .options .seg {
+    width: 100%;
+  }
+  .teamDesk .options .seg button {
+    flex: 1;
+  }
+  .teamTabs {
+    width: 100%;
+  }
+  .teamTabs button {
+    flex: 1;
+  }
+  .payGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 690px) {
+  header:has(.rolePick) {
+    flex-wrap: wrap;
+    row-gap: 14px;
+    margin-bottom: 18px;
+  }
+  header:has(.rolePick) .headerRight {
+    width: 100%;
+    gap: 8px;
+  }
+  .rolePick {
+    margin-right: auto;
+  }
+  .rolePick select {
+    max-width: 132px;
+  }
+  .teamTabs button {
+    font-size: 12px;
+    padding: 8px 6px;
+  }
+  .teamDesk {
+    gap: 14px;
+  }
+  .teamDesk .tag {
+    padding: 5px 7px;
+  }
+  .payKpi {
+    padding: 14px;
+  }
+  .payKpi .row {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .payKpi strong {
+    font-size: 20px;
+  }
+  .payKpi small {
+    font-size: 11px;
+  }
+  .boardPay,
+  .payMix,
+  .myName {
+    padding: 15px;
+  }
+  .myName .avatar,
+  .rankNum,
+  .rankLine .avatar {
+    display: none;
+  }
+  .myName h2 {
+    font-size: 17px;
+  }
+  .rankLine {
+    font-size: 12px;
+    grid-template-columns: minmax(0, 1fr) 0.9fr 0.6fr 1fr;
+    gap: 6px;
+    padding: 15px 0;
+  }
+  .rankLine small,
+  .rankHead {
+    font-size: 10px;
+  }
+  .payMix {
+    display: block;
+  }
+  .payDonut {
+    margin: 18px auto;
+  }
+  .teamDesk .logLine > div:first-child {
+    width: 33%;
+  }
+  .teamDesk .listRow > svg {
+    display: none;
+  }
+  .teamDesk .listRow {
+    font-size: 12px;
+    gap: 9px;
+    padding: 13px 6px;
+  }
+  .teamDesk .listRow > div:first-child {
+    min-width: 0;
+  }
+  .teamDesk .listRow .grow {
+    min-width: 78px;
+  }
+  .expenseTotal {
+    padding: 12px 5px;
+    flex-wrap: wrap;
+  }
+  .expenseTotal h2,
+  .expenseTotal h3 {
+    font-size: 15px;
+  }
+}
+@media (max-width: 410px) {
+  .payKpi {
+    padding: 10px;
+  }
+  .payKpi svg,
+  .rolePick svg,
+  .rankLine > :nth-child(3) {
+    display: none;
+  }
+  .rankLine {
+    grid-template-columns: 1fr 0.95fr 1.1fr;
+  }
+  .teamTabs button {
+    padding: 7px 3px;
+    font-size: 11px;
+  }
+  .rolePick select {
+    max-width: 110px;
+  }
+  .myName {
+    flex-wrap: wrap;
+  }
+}
